@@ -2,7 +2,7 @@ import React, { useState } from "react"
 import { fmtRelative } from "../lib/format.js"
 import { loadTargetHours, saveTargetHours, targetLabel, TARGET_MIN, TARGET_MAX } from "../lib/targets.js"
 
-export default function Settings({ status, lastSync, onClose, onLogout, onConnect, onEditGoals, member, onUpgrade, idealSleep, onIdealSleep }) {
+export default function Settings({ status, lastSync, onClose, onLogout, onConnect, onEditGoals, member, onUpgrade, idealSleep, onIdealSleep, calSync, onCalSync }) {
   // Target productive hours per day: what the daily capacity and the % are measured against.
   const [target, setTarget] = useState(() => loadTargetHours())
   const [targetSaved, setTargetSaved] = useState(false)
@@ -53,6 +53,14 @@ export default function Settings({ status, lastSync, onClose, onLogout, onConnec
               <button className="btn ghost" onClick={onConnect} style={{ color: "var(--on-gold)", background: "var(--gold)", border: "none", fontWeight: 800 }}>Sign in with Google</button>
             </>
           )}
+        </div>
+        <div className="set-card">
+          <div className="set-title">Sync calendar to planning</div>
+          <div className="muted" style={{ marginBottom: 12 }}>Put everything on your calendar into the Planning day at the same time. Each one shows up as its own item, left unticked, so it is not counted done until you tick it yourself.</div>
+          <button className="btn ghost" onClick={() => onCalSync && onCalSync(!calSync)}
+            style={calSync ? { color: "var(--on-gold)", background: "var(--gold)", border: "none", fontWeight: 800 } : { fontWeight: 800 }}>
+            {calSync ? "On ✓" : "Off"}
+          </button>
         </div>
         <div className="set-card">
           <div className="set-title">Membership</div>

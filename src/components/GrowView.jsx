@@ -79,7 +79,7 @@ const CONSISTENCY_Q = [
 const pickQuote = (arr) => arr[Math.floor(Math.random() * arr.length)]
 const dayQuote = (arr, seed) => arr[seed % arr.length]
 
-export default function GrowView({ events = [], now, onCreateEvent, onUpdateEvent, onDeleteEvent, onRegisterUndo, email, member }) {
+export default function GrowView({ events = [], now, calSync = false, onCreateEvent, onUpdateEvent, onDeleteEvent, onRegisterUndo, email, member }) {
   const [sub, setSub] = useState('today')                 // stats|today|week|month|year|decade
   const [viewDate, setViewDate] = useState(() => midnight(now || new Date()))
   const [north, setNorth] = useState(() => load(K_NORTH, 'Build Grow into a $10M growth ecosystem and become the mentor a million people run their life on.'))
@@ -93,6 +93,54 @@ export default function GrowView({ events = [], now, onCreateEvent, onUpdateEven
   useEffect(() => save(K_NORTH, north), [north])
   useEffect(() => save(K_MISSION, mission), [mission])
   useEffect(() => save(K_TASKS, tasks), [tasks])
+
+  // Sync calendar to planning (Settings toggle). Every timed event on the calendar
+  // shows up in that day's plan as its own task at the same time, left UNTICKED so
+  // it is not counted done until you tick it. We never duplicate a task you already
+  // wrote for that event (same title, same day), we keep your tick when an event is
+  // re-synced, and we drop a mirrored task once its event is gone from the calendar.
+  useEffect(() => {
+    const live = (events || []).filter((e) => !e.allDay && e.id)
+    // When the sync is off, keep no mirrored tasks, so toggling it off clears them.
+    const liveIds = new Set(calSync ? live.map((e) => 'cal_' + e.id) : [])
+    setTasks((prev) => {
+      const next = { ...prev }
+      let changed = false
+      if (calSync) {
+        const byDay = {}
+        for (const e of live) { const k = dk(e.start); (byDay[k] = byDay[k] || []).push(e) }
+        for (const k of Object.keys(byDay)) {
+          const list = (next[k] || []).slice()
+          for (const e of byDay[k]) {
+            const st = new Date(e.start), en = new Date(e.end)
+            const startMin = st.getHours() * 60 + st.getMinutes()
+            const endMin = en.getHours() * 60 + en.getMinutes()
+            const summary = (e.summary || '').trim()
+            if (list.some((t) => !t.fromCal && (t.text || '').trim().toLowerCase() === summary.toLowerCase())) continue
+            const id = 'cal_' + e.id
+            const i = list.findIndex((t) => t.id === id)
+            if (i === -1) {
+              list.push({ id, text: summary, time: startMin, end: endMin > startMin ? endMin : null, dur: endMin > startMin ? endMin - startMin : 60, done: false, tag: '', fromCal: true })
+              changed = true
+            } else {
+              const t = list[i]
+              if (t.text !== summary || t.time !== startMin || t.end !== (endMin > startMin ? endMin : null)) {
+                list[i] = { ...t, text: summary, time: startMin, end: endMin > startMin ? endMin : null, dur: endMin > startMin ? endMin - startMin : t.dur }
+                changed = true
+              }
+            }
+          }
+          next[k] = list
+        }
+      }
+      // Drop mirrored tasks whose event is gone (or when the sync is turned off).
+      for (const k of Object.keys(next)) {
+        const kept = next[k].filter((t) => !t.fromCal || liveIds.has(t.id))
+        if (kept.length !== next[k].length) { next[k] = kept; changed = true }
+      }
+      return changed ? next : prev
+    })
+  }, [events, calSync]) // eslint-disable-line
 
   // 5.7 — Habits are 24/7. They drop onto the calendar at their time every day
   // with no button, and we keep the next 7 days booked (rolling). A ref remembers

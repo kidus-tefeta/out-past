@@ -55,6 +55,9 @@ export default function App() {
 const [showCoachPage, setShowCoachPage] = useState(false) // top KAI, its own full page
 const [showMemories, setShowMemories] = useState(false)   // growth journal (profile pic)
 const [idealSleep, setIdealSleep] = useState(() => { try { const v = parseFloat(localStorage.getItem('grow_ideal_sleep')); return isNaN(v) ? null : v } catch { return null } })
+// Sync calendar to planning: mirror timed calendar events into the planning day as
+// unticked tasks, so what is on the calendar shows up in planning until you tick it.
+const [calSync, setCalSync] = useState(() => { try { return localStorage.getItem('grow_cal_sync') === '1' } catch { return false } })
 const [showOnboarding, setShowOnboarding] = useState(() => { try { return localStorage.getItem('grow_onboard_done') !== '1' } catch { return true } })
 const [showGoalsEdit, setShowGoalsEdit] = useState(false)
 const [dailyGoals, setDailyGoals] = useState(() => { try { const s=localStorage.getItem('grow_daily_goals'); if(s){const p=JSON.parse(s); if(p.date===new Date().toDateString()) return p.goals;} } catch(e){} return null; })
@@ -552,6 +555,8 @@ if (splash) return <Splash onDone={() => { setSplash(false); try { const g = JSO
             onUpgrade={() => { setShowSettings(false); setShowUpgrade(true); }}
             idealSleep={idealSleep}
             onIdealSleep={(v) => { if (v == null) { localStorage.removeItem('grow_ideal_sleep'); setIdealSleep(null) } else { localStorage.setItem('grow_ideal_sleep', String(v)); setIdealSleep(v) } }}
+            calSync={calSync}
+            onCalSync={(on) => { try { localStorage.setItem('grow_cal_sync', on ? '1' : '0') } catch {} setCalSync(on) }}
           />
         ) : showGoalsEdit ? (
           <Goals onDone={() => { try { const s=localStorage.getItem('grow_daily_goals'); if(s){const p=JSON.parse(s); setDailyGoals(p.goals||null);} } catch(e){} setShowGoalsEdit(false); }} />
@@ -559,7 +564,7 @@ if (splash) return <Splash onDone={() => { setSplash(false); try { const g = JSO
           <Memories onSetPhoto={handlePhoto} onExit={() => { setShowMemories(false); setTab('daily') }} />
         ) : (
           <>
-            {tab === 'grow' && <GrowView events={events} now={now} onCreateEvent={createEvent} onUpdateEvent={updateEvent} onDeleteEvent={deleteEvent} onRegisterUndo={(fn) => { growUndoRef.current = fn }} email={status.account && status.account.email} member={member} />}
+            {tab === 'grow' && <GrowView events={events} now={now} calSync={calSync} onCreateEvent={createEvent} onUpdateEvent={updateEvent} onDeleteEvent={deleteEvent} onRegisterUndo={(fn) => { growUndoRef.current = fn }} email={status.account && status.account.email} member={member} />}
             {tab === 'home' && <HomeView now={now} day={today} yesterday={yesterday} week={week} month={month} events={events} onGoTab={(t) => setTab(t)} />}
             {tab === 'planning' && <PlanningView events={events} onPlanDay={planMyDay} planning={planning} onGoTab={(t) => setTab(t)} />}
             {tab === 'daily' && <DailyView day={today} run={run} goals={dailyGoals || (() => { try { const s=localStorage.getItem("grow_daily_goals"); if(s){const p=JSON.parse(s); if(p.date===new Date().toDateString()) return p.goals;} } catch(e){} return null; })()} />}
