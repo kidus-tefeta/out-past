@@ -3,7 +3,6 @@
 // already on your calendar. If you already scheduled a task yourself, KAI leaves
 // it alone. Pure + deterministic + $0 — no network, works offline.
 import { classifyTask, futureGaps, pickSlot } from './kb.js'
-import { GAI_WORKER_URL } from '../config.js'
 
 const STOP = new Set(['the', 'a', 'an', 'and', 'to', 'for', 'of', 'my', 'do', 'get', 'with', 'on', 'in', 'at', 'this', 'that', 'today', 'work', 'finish', 'make', 'some'])
 
@@ -28,11 +27,10 @@ function explicitMinutes(text) {
 // for each task. Returns an array aligned to `tasks`, or null on any failure so
 // the caller falls back to the instant on-device estimate. Costs ~a tenth of a
 // cent per call.
+const GAI_WORKER_URL = 'https://grow-gai.kidusdigital.workers.dev'
 export async function aiEstimateMinutes(tasks, context, email) {
   const list = (tasks || []).map((t) => (t || '').trim()).filter(Boolean)
   if (!list.length) return null
-  // No cloud endpoint configured: fall back to the instant on-device estimate.
-  if (!GAI_WORKER_URL) return null
   try {
     const res = await fetch(GAI_WORKER_URL, {
       method: 'POST',

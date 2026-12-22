@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react'
-import PanChart, { chartBtn } from './PanChart.jsx'
+import { chartBtn } from './PanChart.jsx'
 import { HISTORY_START, inHistory } from '../lib/history.js'
+import { analyzeDay } from '../lib/analysis.js'
 
 // The Home page: one screen that answers "where am I, across everything".
 // The chart at the top is the LIFETIME one — it does not reset when a mission
@@ -16,8 +17,7 @@ const finishMin = (t) => { if (t.time == null) return null; return (t.end != nul
 const minToHHMM = (m) => { if (m == null) return ''; const h = Math.floor(m / 60), mm = m % 60; return String(h).padStart(2, '0') + ':' + String(mm).padStart(2, '0') }
 const fmtDur = (m) => { if (m == null) return '0m'; if (m < 60) return Math.round(m) + 'm'; const h = Math.floor(m / 60), mm = Math.round(m % 60); return h + 'h' + (mm ? ' ' + mm + 'm' : '') }
 
-export default function HomeView({ now, day, yesterday, week, month, onGoTab }) {
-  const [range, setRange] = useState('daily')
+export default function HomeView({ now, day, yesterday, week, month, events, onGoTab }) {
   const nowD = now || new Date()
   const today = midnight(nowD)
   const nowMin = nowD.getHours() * 60 + nowD.getMinutes()
@@ -32,12 +32,24 @@ export default function HomeView({ now, day, yesterday, week, month, onGoTab }) 
 
   // Every mission ever, oldest first, with the current one on the end.
   const missions = useMemo(() => {
-    const list = missionLog.filter((m) => m && m.title).map((m) => ({ ...m, current: false }))
-    if (mission && mission.title) {
-      const already = list.some((m) => m.title === mission.title && m.startISO === mission.startISO)
-      if (!already) list.push({ title: mission.title, startISO: mission.startISO || null, endISO: null, horizonWeeks: mission.horizonWeeks || (mission.months ? mission.months * 4 : 16), current: true })
+    // Collapse by start date. Older logs saved a row per keystroke of the title;
+    // all share one startISO, so keep only the fullest title per mission.
+    const byStart = new Map()
+    const put = (m, current) => {
+      const key = String(m.startISO || m.title || '')
+      const prev = byStart.get(key)
+      const longest = !prev || (m.title || '').length >= (prev.title || '').length ? m.title : prev.title
+      byStart.set(key, {
+        title: longest,
+        startISO: m.startISO || (prev && prev.startISO) || null,
+        endISO: current ? null : (m.endISO || (prev && prev.endISO) || null),
+        horizonWeeks: m.horizonWeeks || (m.months ? m.months * 4 : 16) || (prev && prev.horizonWeeks),
+        current: current || (prev && prev.current) || false
+      })
     }
-    return list.sort((a, b) => new Date(a.startISO || 0) - new Date(b.startISO || 0))
+    missionLog.filter((m) => m && m.title).forEach((m) => put(m, false))
+    if (mission && mission.title) put({ title: mission.title, startISO: mission.startISO || null, horizonWeeks: mission.horizonWeeks || (mission.months ? mission.months * 4 : 16) }, true)
+    return [...byStart.values()].sort((a, b) => new Date(a.startISO || 0) - new Date(b.startISO || 0))
   }, [missionLog, mission])
 
   // Same scoring rule the mission Stats chart uses: done is +1, missed is -1.
@@ -57,97 +69,34 @@ export default function HomeView({ now, day, yesterday, week, month, onGoTab }) 
   // The span the lifetime chart covers: your very first tracked day through
   // today (or the end of the current mission, whichever is later).
   const bounds = useMemo(() => {
-    // The line always opens on the day your record starts, even if the first
-    // day with tasks on it came later. Sliding the start forward to the first
-    // busy day would quietly move the axis around as the data changes.
-    const first = midnight(new Date(HISTORY_START + 'T00:00:00'))
-    let last = today
-    if (mission && mission.startISO) {
-      const wk = mission.horizonWeeks || (mission.months ? mission.months * 4 : 16)
-      const end = new Date(startOfWeekMon(new Date(mission.startISO)).getTime() + wk * 7 * 864e5)
-      if (end > last) last = midnight(end)
-    }
-    return { first: midnight(first), last }
-  }, [tasks, missions, mission, todayK])
+    // The chart is THIS mission. It opens on the day the current mission started
+    // and resets when a new one begins. (Falls back to the all-time start only
+    // when there is no mission yet.)
+    const first = mission && mission.startISO
+      ? midnight(new Date(mission.startISO))
+      : midnight(new Date(HISTORY_START + 'T00:00:00'))
+    return { first, last: today }
+  }, [mission, todayK])
 
-  const series = useMemo(() => {
-    const pts = []
-    let nowIndex = 0
-    let run = 0
-    const marks = []
-    const add = (o) => { run += o.delta; pts.push({ ...o, value: run }) }
-    // A marker sits on the bucket a mission began in, so you can see exactly
-    // where one chapter handed over to the next without breaking the line.
-    const markMissions = (bucketStart, bucketEnd, index) => {
-      missions.forEach((m) => {
-        if (!m.startISO) return
-        const s = midnight(new Date(m.startISO)).getTime()
-        if (s >= bucketStart && s < bucketEnd) marks.push({ i: index, label: m.title })
-      })
-    }
-    const totalDays = Math.max(1, Math.round((bounds.last - bounds.first) / 864e5) + 1)
+  // Productive vs wasted minutes for one day, straight from the same engine the
+  // top cards use. Days that haven't happened yet score nothing.
+  const dayProd = (d) => {
+    if (!events || midnight(d).getTime() > today.getTime()) return { p: 0, w: 0 }
+    try { const a = analyzeDay(events, new Date(d), nowD); return { p: a.productive || 0, w: a.wasted || 0 } } catch (e) { return { p: 0, w: 0 } }
+  }
+  const hrs = (min) => Math.round((min / 60) * 10) / 10
 
-    if (range === 'daily') {
-      for (let i = 0; i < totalDays; i++) {
-        const d = new Date(bounds.first.getTime() + i * 864e5)
-        const list = tasks[dk(d)] || []
-        const q = tally(list, d)
-        if (dk(d) === todayK) nowIndex = pts.length
-        markMissions(midnight(d).getTime(), midnight(d).getTime() + 864e5, pts.length)
-        add({ label: d.toLocaleDateString(undefined, { day: 'numeric' }), header: d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }), delta: q.done - q.missed, done: q.done, missed: q.missed, goal: q.planned, items: itemsFrom(list) })
-      }
-      return { type: 'line', points: pts, nowIndex, view: Math.min(30, Math.max(10, totalDays)), marks }
+  // Last 30 days, one bar per day: productive minutes. Green when the day was net
+  // productive, red when wasted won, gold for today. No running total, no zoom.
+  const monthBars = useMemo(() => {
+    const out = []
+    for (let i = 29; i >= 0; i--) {
+      const d = new Date(today.getTime() - i * 864e5)
+      const { p, w } = dayProd(d)
+      out.push({ key: dk(d), date: d, p, w, isToday: dk(d) === todayK })
     }
-    if (range === 'weekly') {
-      const w0 = startOfWeekMon(bounds.first)
-      const weeks = Math.max(1, Math.ceil((bounds.last - w0) / (7 * 864e5)))
-      for (let w = 0; w < weeks; w++) {
-        const ws = new Date(w0.getTime() + w * 7 * 864e5)
-        let done = 0, missed = 0, g = 0; const items = []
-        for (let i = 0; i < 7; i++) {
-          const d = new Date(ws.getTime() + i * 864e5)
-          const list = tasks[dk(d)] || []
-          const q = tally(list, d); done += q.done; missed += q.missed; g += q.planned
-          items.push(...itemsFrom(list, d.toLocaleDateString(undefined, { weekday: 'short' })))
-        }
-        if (today >= ws && today < new Date(ws.getTime() + 7 * 864e5)) nowIndex = pts.length
-        markMissions(ws.getTime(), ws.getTime() + 7 * 864e5, pts.length)
-        const we = new Date(ws.getTime() + 6 * 864e5)
-        add({ label: ws.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), header: ws.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' to ' + we.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }), delta: done - missed, done, missed, goal: g, items })
-      }
-      return { type: 'line', points: pts, nowIndex, view: Math.min(20, Math.max(8, weeks)), marks }
-    }
-    if (range === 'monthly') {
-      const first = new Date(bounds.first.getFullYear(), bounds.first.getMonth(), 1)
-      const months = (bounds.last.getFullYear() - first.getFullYear()) * 12 + (bounds.last.getMonth() - first.getMonth())
-      for (let mo = 0; mo <= months; mo++) {
-        const dt = new Date(first.getFullYear(), first.getMonth() + mo, 1)
-        const next = new Date(first.getFullYear(), first.getMonth() + mo + 1, 1)
-        let done = 0, missed = 0, g = 0; const items = []
-        for (let d = new Date(dt); d < next; d = new Date(d.getTime() + 864e5)) {
-          const list = tasks[dk(d)] || []
-          const q = tally(list, d); done += q.done; missed += q.missed; g += q.planned
-          items.push(...itemsFrom(list, d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })))
-        }
-        if (dt.getFullYear() === today.getFullYear() && dt.getMonth() === today.getMonth()) nowIndex = pts.length
-        markMissions(dt.getTime(), next.getTime(), pts.length)
-        add({ label: dt.toLocaleDateString(undefined, { month: 'short' }), header: dt.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }), delta: done - missed, done, missed, goal: g, items })
-      }
-      return { type: 'line', points: pts, nowIndex, view: Math.min(18, Math.max(6, months + 1)), marks }
-    }
-    // Yearly bars: each bar is that year's own score, not a running total.
-    for (let yr = bounds.first.getFullYear(); yr <= bounds.last.getFullYear(); yr++) {
-      let done = 0, missed = 0, g = 0
-      Object.keys(tasks).forEach((k) => {
-        if (!k.startsWith(yr + '-')) return
-        const q = tally(tasks[k] || [], new Date(k + 'T00:00:00')); done += q.done; missed += q.missed; g += q.planned
-      })
-      if (yr === today.getFullYear()) nowIndex = pts.length
-      markMissions(new Date(yr, 0, 1).getTime(), new Date(yr + 1, 0, 1).getTime(), pts.length)
-      pts.push({ label: String(yr), header: String(yr), value: done - missed, delta: done - missed, done, missed, goal: g, items: [] })
-    }
-    return { type: 'bar', points: pts, nowIndex, view: 8, marks }
-  }, [range, tasks, bounds, missions, todayK, nowMin])
+    return out
+  }, [events, todayK, nowMin]) // eslint-disable-line
 
   // Where the current mission stands.
   const cur = useMemo(() => {
@@ -170,6 +119,8 @@ export default function HomeView({ now, day, yesterday, week, month, onGoTab }) 
   const todayList = tasks[todayK] || []
   const todayDone = todayList.filter((t) => t.done).length
 
+  // The four tiles across the top: today, yesterday, this week, this month.
+  // Each shows the productive/wasted split and the focus percent for that span.
   const rangeSleep = (r) => (r && r.perDay ? r.perDay.reduce((a, d) => a + (d.sleepMinutes || 0), 0) : 0)
   const bars = [
     { key: 'today', label: 'Today', p: day ? day.productive : 0, w: day ? day.wasted : 0, s: day ? day.sleepMinutes : 0 },
@@ -184,33 +135,16 @@ export default function HomeView({ now, day, yesterday, week, month, onGoTab }) 
         <div className="home-hello">Where your time is going</div>
         {north ? <div className="home-north" title="Your north star">{north}</div> : null}
       </div>
+
       <div className="timebars">
         {bars.map((b) => <TimeBar key={b.key} {...b} fmt={fmtDur} />)}
       </div>
 
-      {/* The lifetime chart. It is the memory of everything, not just this mission. */}
+      {/* Productive time — last 30 days, one bar per day. */}
       <div className="panel" style={{ marginBottom: 10, padding: '14px 20px' }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 6 }}>
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', color: 'var(--gold)' }}>Everything you have ever done</div>
-            <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-              {`One line from ${new Date(HISTORY_START + 'T00:00:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })} to today. It carries across missions, it never resets.`}
-            </div>
-          </div>
-          <div>
-            {['daily', 'weekly', 'monthly', 'yearly'].map((r) => (
-              <button key={r} onClick={() => setRange(r)} style={{ background: range === r ? 'var(--gold)' : 'var(--bg)', color: range === r ? 'var(--on-gold)' : 'var(--muted)', border: '1px solid ' + (range === r ? 'var(--gold)' : 'var(--line)'), fontWeight: 700, fontSize: 13, padding: '7px 14px', borderRadius: 20, cursor: 'pointer', marginLeft: 8, textTransform: 'capitalize' }}>{r}</button>
-            ))}
-          </div>
-        </div>
-        <PanChart type={series.type} points={series.points} nowIndex={series.nowIndex} defaultView={series.view} rangeKey={'life-' + range} marks={series.marks} height={430} />
-        <div className="muted" style={{ fontSize: 11.5, marginTop: 8, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-          <span><span style={{ color: 'var(--done)', fontSize: 14 }}>●</span> hit the goal</span>
-          <span><span style={{ color: 'var(--red)', fontSize: 14 }}>◌</span> came up short</span>
-          <span><span style={{ color: 'var(--gold)', fontSize: 14 }}>◌</span> still going</span>
-          <span><span style={{ color: 'var(--teal)' }}>┋</span> a mission started</span>
-          <span>drag to pan · scroll to zoom on the cursor · drag either axis to scale it</span>
-        </div>
+        <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', color: 'var(--gold)' }}>Productive time — last 30 days</div>
+        <div className="muted" style={{ fontSize: 12, marginTop: 2, marginBottom: 16 }}>Each bar is one day. Green when the day was net productive, red when wasted won.</div>
+        <MonthBars days={monthBars} fmt={fmtDur} />
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: 10, alignItems: 'stretch' }}>
@@ -269,6 +203,56 @@ export default function HomeView({ now, day, yesterday, week, month, onGoTab }) 
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+// A real framed bar chart: hours up the left (Y axis), the day of the month
+// across the bottom (X axis), faint gridlines behind the bars.
+const AXIS_W = 38
+function MonthBars({ days, fmt }) {
+  const H = 200                                 // plot height in pixels
+  const rawMax = Math.max(60, ...days.map((d) => d.p))
+  const maxH = Math.max(1, Math.ceil(rawMax / 60))   // top of the scale, whole hours
+  const max = maxH * 60                          // minutes at the top
+  const steps = Math.min(4, maxH)
+  const ticks = []                               // hour labels, top to bottom
+  for (let i = steps; i >= 0; i--) ticks.push(Math.round((maxH / steps) * i))
+  return (
+    <div>
+      <div style={{ display: 'flex' }}>
+        {/* Y axis — hours */}
+        <div style={{ width: AXIS_W, height: H, position: 'relative', flexShrink: 0 }}>
+          {ticks.map((t, i) => (
+            <span key={i} style={{ position: 'absolute', right: 8, top: `calc(${(1 - t / maxH) * 100}% - 7px)`, fontSize: 10, color: 'var(--muted)', fontWeight: 600 }}>{t}h</span>
+          ))}
+        </div>
+        {/* Plot */}
+        <div style={{ flex: 1, position: 'relative' }}>
+          {ticks.map((t, i) => (
+            <div key={i} style={{ position: 'absolute', left: 0, right: 0, top: `${(1 - t / maxH) * 100}%`, borderTop: '1px solid var(--line)', opacity: t === 0 ? 0.9 : 0.4 }} />
+          ))}
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 4, height: H, position: 'relative' }}>
+            {days.map((d) => {
+              const h = (d.p / max) * 100
+              const net = d.p >= d.w
+              return (
+                <div key={d.key} title={`${d.date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} · ${fmt(d.p)} productive, ${fmt(d.w)} wasted`}
+                  style={{ flex: 1, height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+                  <div style={{ height: (d.p > 0 ? Math.max(2, h) : 0) + '%', background: d.isToday ? 'var(--gold)' : (net ? 'var(--done)' : 'var(--red)'), borderRadius: '3px 3px 0 0', transition: 'height .4s ease' }} />
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      </div>
+      {/* X axis — day of the month */}
+      <div style={{ display: 'flex', marginTop: 6, paddingLeft: AXIS_W }}>
+        {days.map((d, i) => (
+          <span key={d.key} style={{ flex: 1, textAlign: 'center', fontSize: 9.5, color: d.isToday ? 'var(--gold)' : 'var(--muted)', fontWeight: d.isToday ? 800 : 400 }}>{(i % 5 === 0 || d.isToday) ? d.date.getDate() : ''}</span>
+        ))}
+      </div>
+      <div style={{ textAlign: 'center', fontSize: 10, color: 'var(--muted)', fontWeight: 700, letterSpacing: 1, textTransform: 'uppercase', marginTop: 4, paddingLeft: AXIS_W }}>Day of month</div>
     </div>
   )
 }

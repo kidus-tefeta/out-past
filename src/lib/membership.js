@@ -1,12 +1,10 @@
 // Talks to the KAI worker for membership status and Stripe checkout. The keys
 // (Anthropic + Stripe) live on the worker, never here. Free features never need
 // this; only the paid AI does.
-import { GAI_WORKER_URL } from '../config.js'
-const WORKER_URL = GAI_WORKER_URL
+const WORKER_URL = 'https://grow-gai.kidusdigital.workers.dev'
 
 export async function checkMembership(email) {
   if (!email) return { member: false }
-  if (!WORKER_URL) return { member: false }
   try {
     const res = await fetch(WORKER_URL, {
       method: 'POST', headers: { 'content-type': 'application/json' },
@@ -20,7 +18,6 @@ export async function checkMembership(email) {
 // Returns the Stripe checkout URL to open in the browser, or null on failure.
 export async function startCheckout(email, plan) {
   if (!email) return null
-  if (!WORKER_URL) return null
   try {
     const res = await fetch(WORKER_URL, {
       method: 'POST', headers: { 'content-type': 'application/json' },

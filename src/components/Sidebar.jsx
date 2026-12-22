@@ -1,9 +1,8 @@
 import React from 'react'
 import Avatar from './Avatar.jsx'
 import GAILogo from './GAILogo.jsx'
-import KaiIcon from './KaiIcon.jsx'
 
-// Out Past 5.0 navigation, down the left the way Claude Console runs it.
+// Out Past Focus 5.0 navigation, down the left the way Claude Console runs it.
 // The mark up top opens the Missionary page, the pages sit in a column, and the
 // account, settings and theme live at the foot.
 
@@ -29,20 +28,18 @@ function Ic({ name }) {
 const PAGES = [
   { id: 'home', label: 'Home' },
   { id: 'grow', label: 'Planning' },
-  { id: 'calendar', label: 'Calendar' },
-  { id: 'content', label: 'Content' },
-  { id: 'lockin', label: 'Lock In' }
+  { id: 'calendar', label: 'Calendar' }
 ]
 
-export default function Sidebar({ tab, settingsOpen, theme = 'light', onToggleTheme, onTab, onSettings, onCoach, photo, account, onOpenMemories }) {
+export default function Sidebar({ tab, settingsOpen, theme = 'light', onToggleTheme, onTab, onSettings, photo, account, onOpenMemories }) {
   const onBrand = tab === 'grow'
   const name = (account && (account.name || (account.email || '').split('@')[0])) || 'You'
   return (
     <aside className="sidebar">
       <div className="sb-drag" />
-      <button className={'sb-brand no-drag' + (onBrand ? ' active' : '')} onClick={() => onTab('grow')} title="Out Past — the Missionary page">
+      <button className={'sb-brand no-drag' + (onBrand ? ' active' : '')} onClick={() => onTab('grow')} title="Out Past Focus — the Missionary page">
         <Mark />
-        <span className="sb-word">Out Past</span>
+        <span className="sb-word">Out Past Focus</span>
       </button>
 
       <nav className="sb-nav no-drag">
@@ -55,11 +52,6 @@ export default function Sidebar({ tab, settingsOpen, theme = 'light', onToggleTh
       </nav>
 
       <div className="sb-spacer" />
-
-      <button className="sb-item kai no-drag" onClick={onCoach} title="Ask KAI">
-        <span className="sb-kai-mark"><KaiIcon size={18} /></span>
-        <span>KAI</span>
-      </button>
 
       <div className="sb-foot no-drag">
         <button className="sb-mini" onClick={onToggleTheme} title={theme === 'dark' ? 'Light' : 'Dark'}>{theme === 'dark' ? '☀' : '☾'}</button>

@@ -1,7 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Geist:wght@400;500;600;700&family=Caveat:wght@500;600;700&display=swap');
 
 /* ===========================================================================
-   Out Past 5.0 design system.  White, warm, Claude/Fable.
+   Out Past Focus 5.0 design system.  White, warm, Claude/Fable.
    Fraunces carries the display voice, Geist the interface, one clay accent.
    Every screen reads from these tokens, so the whole app turns at once.
    =========================================================================== */
@@ -1129,7 +1129,7 @@ body { font-family: var(--body); }
 .panel h3 { font-size: clamp(11px, 0.8vw, 14px); }
 
 /* ===========================================================================
-   Out Past 5.0 — menu, Home time bars, Planning.
+   Out Past Focus 5.0 — menu, Home time bars, Planning.
    Appended last so it wins over the old dark-era rules it replaces.
    =========================================================================== */
 
@@ -1351,7 +1351,7 @@ body { font-family: var(--body); }
 .ev-clear { border: none; background: none; color: var(--clay); font-size: 12px; cursor: pointer; font-family: var(--body); }
 
 /* ===========================================================================
-   Out Past 5.0 — the Claude Console shell: sidebar left, page right.
+   Out Past Focus 5.0 — the Claude Console shell: sidebar left, page right.
    Appended last, so it wins over the old top-bar layout.
    =========================================================================== */
 .app-shell { display: flex; height: 100vh; width: 100vw; background: var(--bg); }
@@ -1414,7 +1414,7 @@ body { font-family: var(--body); }
 .main .content.content-flush { padding: 0; }
 
 /* ===========================================================================
-   Out Past 5.0 — final polish: one clean card, quiet panels, page motion.
+   Out Past Focus 5.0 — final polish: one clean card, quiet panels, page motion.
    This block is last, so it settles every earlier .panel definition.
    =========================================================================== */
 .panel {
@@ -1514,3 +1514,14 @@ div[style*="zIndex: 10000"] > div { }
 .ev-color { width: 24px; height: 24px; border-radius: 50%; cursor: pointer; border: 2px solid var(--line); }
 .ev-color.on { border-color: var(--ink); box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ink); }
 .ev-panel .ev-inline[type="date"], .ev-panel .ev-inline[type="time"] { color-scheme: light; }
+
+/* 6.2 the KAI orb above KAI: hold it to give an order */
+.kai-hold { position: relative; display: flex; align-items: center; gap: 10px; padding: 6px 8px 10px; }
+.kai-hold-orb { flex: none; width: 64px; height: 64px; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 50%; }
+.kai-hold-orb:focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }
+.kai-hold-say { font-size: 12px; color: var(--muted); line-height: 1.35; display: flex; flex-direction: column; gap: 4px; }
+.kai-note { position: absolute; left: 8px; bottom: calc(100% + 6px); width: 280px; z-index: 60; padding: 12px 14px; border-radius: 14px;
+  background: var(--panel); border: 1px solid var(--line); box-shadow: 0 16px 40px rgba(0,0,0,.18); font-size: 13.5px; line-height: 1.45; color: var(--text); }
+.kai-note-heard { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+.kai-note-acts { display: flex; gap: 8px; margin-top: 10px; }
+.kai-note-acts button { border: 1px solid var(--line); background: var(--panel-2); color: var(--text); border-radius: 9px; padding: 6px 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; }

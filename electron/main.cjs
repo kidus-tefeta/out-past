@@ -395,9 +395,10 @@ app.on('window-all-closed', () => {
 
 ipcMain.handle('auth:status', () => google.status())
 ipcMain.handle('auth:login', () => google.login())
+ipcMain.handle('auth:signin', () => google.signInIdentity())
 ipcMain.handle('auth:logout', () => google.logout())
 ipcMain.handle('creds:get', () => google.ownCredentials())
-ipcMain.handle('creds:set', (_, creds) => google.saveCredentials(creds))
+ipcMain.handle('creds:set', (_, creds) => google.setCredentials(creds))
 // KAI local brain: Apple Intelligence, then a ~1GB Ollama model, else null so
 // the renderer answers from the Kidus Brain. No cloud, no key, no cost.
 // KAI SPEAKING THE GREETING.
@@ -448,6 +449,7 @@ ipcMain.handle('calendar:get', () => store.get('calendarCache') || { events: [],
 ipcMain.handle('calendar:cache', (_, events) => { const cur = store.get('calendarCache') || {}; store.set('calendarCache', { events: Array.isArray(events) ? events : [], lastSync: cur.lastSync || null }); return true })
 ipcMain.handle('calendar:refresh', () => autoRefresh('manual'))
 ipcMain.handle('calendar:autopull', () => autoRefresh('autopull'))
+ipcMain.handle('calendar:list', async () => { try { return await google.listCalendars() } catch (e) { return [] } })
 // in-app calendar writes (create / move / resize / delete) -> Google
 ipcMain.handle('calendar:create', (_, payload) => google.createEvent(payload))
 ipcMain.handle('calendar:update', (_, payload) => google.updateEvent(payload))

@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { extractText } from '../lib/extractText'
 import PanChart from './PanChart.jsx'
 import { inHistory } from '../lib/history.js'
 import { parseTask, describe as tbDescribe } from '../lib/tb.js'
-import { GAI_WORKER_URL } from '../config.js'
 
 // The Grow mission page — the command center you land on. Decade north star →
 // yearly → current mission → this week → today's kill list. Tasks carry an
@@ -34,8 +32,23 @@ function finishMin(t) { if (t.time == null) return null; return (t.end != null &
 function fmtDur(m) { if (m < 60) return m + 'm'; const h = Math.floor(m / 60), mm = m % 60; return h + 'h' + (mm ? ' ' + mm + 'm' : '') }
 function fmtDay(d) { return new Date(d).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }) }
 
-const WORKER_URL = GAI_WORKER_URL
+const WORKER_URL = 'https://grow-gai.kidusdigital.workers.dev'
 function startOfWeekMon(d) { const x = midnight(d); const wd = (x.getDay() + 6) % 7; return new Date(x.getTime() - wd * 864e5) }
+
+// Project 5.7 — work days, work hours, habits.
+const WD_ORDER = [1, 2, 3, 4, 5, 6, 0]                       // Mon..Sun as JS getDay() indices
+const WD_SHORT = { 0: 'Sun', 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat' }
+const DEFAULT_WORK_DAYS = [1, 2, 3, 4, 5, 6, 0]             // every day until you say otherwise
+const DEFAULT_WORK_HOURS = 6
+const missionWorkDays = (m) => (m && Array.isArray(m.workDays) && m.workDays.length) ? m.workDays : DEFAULT_WORK_DAYS
+// Hours planned for a given JS weekday, honouring per-day overrides over the default.
+function hoursFor(m, gd) {
+  const wh = m && m.workHours
+  if (wh && wh.byDay && wh.byDay[gd] != null && wh.byDay[gd] !== '') return Math.max(0, Number(wh.byDay[gd]) || 0)
+  const d = (wh && wh.default != null && wh.default !== '') ? Number(wh.default) : DEFAULT_WORK_HOURS
+  return Math.max(0, d || 0)
+}
+
 
 // Mission horizon options, from 1 week up to 1 year. Stored as a week count.
 const HORIZONS = [
@@ -70,39 +83,58 @@ export default function GrowView({ events = [], now, onCreateEvent, onUpdateEven
   const [sub, setSub] = useState('today')                 // stats|today|week|month|year|decade
   const [viewDate, setViewDate] = useState(() => midnight(now || new Date()))
   const [north, setNorth] = useState(() => load(K_NORTH, 'Build Grow into a $10M growth ecosystem and become the mentor a million people run their life on.'))
-  const [mission, setMission] = useState(() => load(K_MISSION, { title: 'Master marketing', months: 4, startISO: new Date().toISOString() }))
+  const [mission, setMission] = useState(() => load(K_MISSION, { title: 'Master marketing', months: 4, startISO: new Date().toISOString(), habits: [], workDays: DEFAULT_WORK_DAYS, workHours: { default: DEFAULT_WORK_HOURS, byDay: {} } }))
   const [tasks, setTasks] = useState(() => load(K_TASKS, {}))
   const [editNorth, setEditNorth] = useState(false)
   const [editMission, setEditMission] = useState(false)
   const [planning, setPlanning] = useState(false)
   const [planMsg, setPlanMsg] = useState('')
-  const [fileMsg, setFileMsg] = useState('')
-  const [dropOver, setDropOver] = useState(false)
-  const stratFileRef = useRef(null)
-
-  // Read a dropped/picked strategy file (PDF, Word .docx, or text) into the box.
-  async function ingestStrategyFile(file) {
-    if (!file) return
-    setFileMsg('Reading ' + file.name + '…')
-    try {
-      const text = await extractText(file)
-      if (!text || !text.trim()) { setFileMsg('No readable text found in ' + file.name); setTimeout(() => setFileMsg(''), 4000); return }
-      setMission((m) => ({ ...m, strategy: (m.strategy && m.strategy.trim() ? m.strategy.trim() + '\n\n' : '') + text.trim() }))
-      setFileMsg('✓ Loaded ' + file.name + ' (' + text.trim().length.toLocaleString() + ' chars)')
-    } catch (e) {
-      setFileMsg(e && e.message ? e.message : 'Could not read that file')
-    }
-    setTimeout(() => setFileMsg(''), 5000)
-  }
 
   useEffect(() => save(K_NORTH, north), [north])
   useEffect(() => save(K_MISSION, mission), [mission])
   useEffect(() => save(K_TASKS, tasks), [tasks])
 
+  // 5.7 — Habits are 24/7. They drop onto the calendar at their time every day
+  // with no button, and we keep the next 7 days booked (rolling). A ref remembers
+  // what we booked this session so a habit is never double-booked, and we skip any
+  // day that already has it. Depends on habits + day only, so it can't loop on its
+  // own writes.
+  const bookedHabits = useRef(new Set())
+  useEffect(() => {
+    if (!onCreateEvent) return
+    const habits = (mission.habits || []).filter((h) => h && h.text && h.text.trim() && h.time != null)
+    if (!habits.length) return
+    // DEBOUNCE. `mission.habits` changes on every keystroke while you type a habit
+    // name. Without this wait, each fragment ("r","re","rea"…) booked its own 7
+    // days of events and spammed the real calendar. Only book once typing settles.
+    const timer = setTimeout(() => {
+      const nowD = new Date()
+      habits.forEach((h) => {
+        const title = h.text.trim(); const dur = (h.end != null && h.end > h.time) ? (h.end - h.time) : (h.dur || 30)
+        for (let i = 0; i < 7; i++) {
+          const d = new Date(midnight(nowD).getTime() + i * 864e5); const kk = dk(d)
+          // Key on the habit's STABLE id, not its (still-changing) title, so
+          // editing the name later never books a second copy.
+          const tag = (h.id || title.toLowerCase()) + '|' + kk
+          if (bookedHabits.current.has(tag)) continue
+          const already = (events || []).some((e) => !e.allDay && dk(e.start) === kk && (e.summary || '').trim().toLowerCase() === title.toLowerCase())
+          if (already) { bookedHabits.current.add(tag); continue }
+          const base = midnight(d).getTime()
+          onCreateEvent({ summary: title, start: new Date(base + h.time * 60000).toISOString(), end: new Date(base + (h.time + dur) * 60000).toISOString(), colorId: '9' })
+          bookedHabits.current.add(tag)
+        }
+      })
+    }, 1600)
+    return () => clearTimeout(timer)
+  }, [mission.habits]) // eslint-disable-line
+
   // Archive the outgoing mission the moment a different one starts. Keyed on
   // title + start, so renaming a typo or nudging the length does NOT create a
   // phantom past mission — only a genuinely new one does.
-  const missionId = (m) => (m ? (m.title || '') + '|' + (m.startISO || '') : '')
+  // A mission's identity is WHEN it started, not its title. Editing the title of
+  // the current mission is not a new mission — keying on title logged a junk entry
+  // on every keystroke ("Getti", "Gettin", "Getting"…).
+  const missionId = (m) => (m ? String(m.startISO || '') : '')
   const lastMissionId = useRef(missionId(mission))
   const lastMission = useRef(mission)
   useEffect(() => {
@@ -437,63 +469,294 @@ export default function GrowView({ events = [], now, onCreateEvent, onUpdateEven
     setEditMission(false)
   }
 
+  // 5.7 — KAI plans THIS WEEK on-device (the local 3B). It reads the strategy,
+  // fills only your work days up to each day's hours, overshoots the target, and
+  // leaves off days empty. The model picks the tasks; the app does the day and
+  // time math so nothing drifts. No cloud, no sign-in, no cost.
+  /* 6.4 THE DAY IS A CONTRACT, NOT A SUGGESTION.
+     KAI used to take whatever the model sent back: a day with no tasks was
+     skipped in silence, one task was stretched to fill ten hours, and anything
+     that did not fit before 23:00 was dropped. So most weeks came back empty.
+     Now every day it ASKS for is checked, asked again on its own if it came
+     back thin, and filled from the strategy's own daily quotas if the model
+     still will not do it. Nothing is stretched past two hours, and the end says
+     what was asked for, what was filled, and what it gave up on. */
+  const ASK_JSON = 'Output ONLY a JSON array, nothing else: [{"day":"YYYY-MM-DD","task":"specific daily action","minutes":N}]'
+  function jsonItems(answer) {
+    if (!answer) return []
+    const m = String(answer).match(/\[[\s\S]*\]/)
+    if (!m) return []
+    try { const a = JSON.parse(m[0]); return Array.isArray(a) ? a.filter((it) => it && it.task && it.day) : [] } catch (e) { return [] }
+  }
+  // the hours a day really has: from when you wake to when you sleep, out of your habits
+  function dayWindow(m) {
+    const hs = (m.habits || []).filter((h) => h && h.text && h.time != null)
+    const wake = hs.filter((h) => /\b(wake|get up|rise|alarm)\b/i.test(h.text))[0]
+    const sleep = hs.filter((h) => /\b(sleep|bed|lights out)\b/i.test(h.text))[0]
+    let start = wake ? ((wake.end != null && wake.end > wake.time) ? wake.end : wake.time + 15) : 8 * 60
+    let end = sleep ? sleep.time : 23 * 60
+    start = Math.min(Math.max(start, 4 * 60), 12 * 60)
+    if (end <= start + 120) end = Math.min(24 * 60 - 1, start + 120)
+    return { start, end }
+  }
+  // the person's own daily quotas, read out of the week they pasted. Used only
+  // when the model will not fill a day, so the day still gets their real numbers.
+  function quotaLines(ctx, week) {
+    const blocks = String(ctx).split(/\*\*WEEK\s*(\d+)\*\*|\bWEEK\s+(\d+)\b/i)
+    let text = ctx
+    for (let i = 1; i < blocks.length; i += 3) {
+      const n = Number(blocks[i] || blocks[i + 1])
+      if (n === week && blocks[i + 2]) { text = blocks[i + 2]; break }
+    }
+    const lines = String(text).split(/\n/).map((l) => l.replace(/^[\s\-*•]+/, '').replace(/\*\*/g, '').trim())
+      .filter((l) => l.length > 8 && /\d/.test(l) && !/^THEME|^MILESTONES|^MOVES|^ON PACE/i.test(l))
+    const daily = lines.filter((l) => /\b(a day|per day|daily|each day)\b/i.test(l))
+    return (daily.length ? daily : lines).slice(0, 6).map((l) => l.slice(0, 160))
+  }
+
+  /* THE PLANNER. Project 5.8.
+
+     The 3B model used to be asked to plan whole weeks and hand back dates and
+     minutes. It cannot count: it answered with 1,200 minute tasks, invented
+     people, and put Sunday's quota on Monday, and the code quietly clamped the
+     nonsense into blocks so the page looked planned and was fiction.
+
+     So the arithmetic left the model. Your strategy already holds the weeks,
+     their themes, their quotas and their milestones, written once by a strong
+     AI through "Get my prompt". This reads that, and code alone decides what
+     lands on which day and how long it gets. It runs offline, in a blink, and
+     it can never invent a twenty hour task. The local model is offered one job
+     and only if it is there: rewriting a line into a shorter imperative. If it
+     answers badly, the line from your own strategy is used. */
+
+  const VERB = /^(send|write|build|ship|publish|film|record|edit|post|call|email|dm|message|contact|apply|submit|draft|design|code|test|launch|attend|meet|read|study|practice|practise|review|research|outreach|prospect|follow|finish|complete|do|make|run|set|add|fix|plan|book|watch|walk)\b/i;
+  const OUTCOME = /\b(in hand|signed|offer accepted|on pace|total so far|by week'?s end)\b/i;
+  /* Lines that explain the plan instead of being work: the arithmetic behind a
+     quota, the shape of a day, a funnel drawn with arrows. They read like tasks
+     and cannot be done, so they never become one. */
+  const META = /(\bthe math\b|\bdaily shape\b|\bworking backward\b|\bround(ed)? (that )?up\b|[←→⟵⟶]|\bper week\b.*\bper day\b.*=|÷)/i;
+  const DAYNAME = { mon: 1, monday: 1, tue: 2, tues: 2, tuesday: 2, wed: 3, weds: 3, wednesday: 3, thu: 4, thur: 4, thurs: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6, sun: 0, sunday: 0 };
+
+  /* Which weekdays a line names, ranges included, so "20 a day Monday to
+     Friday plus 40 on Sunday" lands on all six of those days and not on the
+     first one it happens to mention. Nothing named means every work day. */
+  function namedDays(line) {
+    const s = String(line).toLowerCase();
+    const one = (w) => DAYNAME[String(w).replace(/s$/, '')];
+    const out = new Set();
+    const NAME = '(mon|monday|tue|tues|tuesday|wed|weds|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday)';
+    const range = new RegExp('\\b' + NAME + 's?\\s*(?:to|through|thru|-|–|until)\\s*' + NAME + 's?\\b', 'g');
+    let m;
+    while ((m = range.exec(s))) {
+      const a = one(m[1]), b = one(m[2]);
+      if (a == null || b == null) continue;
+      const order = [1, 2, 3, 4, 5, 6, 0];                    // Monday first, the way a week is said
+      let i = order.indexOf(a);
+      for (let step = 0; step < 7; step++) {
+        out.add(order[i]);
+        if (order[i] === b) break;
+        i = (i + 1) % 7;
+      }
+    }
+    const single = new RegExp('\\b' + NAME + 's?\\b', 'g');
+    while ((m = single.exec(s))) { const d = one(m[1]); if (d != null) out.add(d); }
+    return Array.from(out);
+  }
+
+  /* Your strategy, read as weeks. Each week keeps its theme and its lines,
+     each line sorted into: every work day, one named day, spread across the
+     week, or a milestone that is an outcome and never becomes a task. */
+  function readStrategy(text) {
+    const src = String(text || '');
+    const marks = [];
+    const re = /^[^\S\n]*\**\s*week\s*(\d+)\b.*$/gim;
+    let m;
+    while ((m = re.exec(src))) marks.push({ n: Number(m[1]), at: m.index, end: re.lastIndex });
+    const weeks = [];
+    for (let i = 0; i < marks.length; i++) {
+      const body = src.slice(marks[i].end, i + 1 < marks.length ? marks[i + 1].at : src.length);
+      const theme = (/^[^\S\n]*\**\s*THEME\s*:?\**\s*(.+)$/im.exec(body) || [])[1] || '';
+      /* ON PACE is the signal that says you are on track, never a task, and
+         THEME is the week's name. Both are read as sections and skipped, so a
+         line under them can never become something to do. */
+      const lines = [];
+      let section = '';
+      for (const rawLine of body.split(/\n/)) {
+        let l = rawLine.replace(/^[\s\-*•>]+/, '').replace(/\*\*/g, '').replace(/`/g, '').trim();
+        const head = /^(theme|milestones?|moves?|on pace)\s*:?\s*/i.exec(l);
+        if (head) { section = head[1].toLowerCase(); l = l.slice(head[0].length).trim(); }
+        if (section === 'on pace' || section === 'theme') continue;
+        if (l.length > 6) lines.push({ text: l, section: section });
+      }
+      const items = [];
+      for (const entry of lines) {
+        const raw = entry.text;
+        const line = raw.replace(/\s+/g, ' ').slice(0, 170);
+        if (/^on pace/i.test(raw) || OUTCOME.test(line) || META.test(line)) continue;   // a signal or an explanation, not a task
+        const everyDay = /\b(a day|per day|each day|daily|every day)\b/i.test(line);
+        // a MOVE is a tactic, which is always something to do, even with no number in it
+        const doing = VERB.test(line) || everyDay || /\b\d+\b/.test(line) || entry.section === 'moves';
+        if (!doing) continue;
+        items.push({ text: line, everyDay: everyDay, days: namedDays(line), week: marks[i].n });
+      }
+      weeks[marks[i].n - 1] = { n: marks[i].n, theme: theme.replace(/\*\*/g, '').trim().slice(0, 90), items: items };
+    }
+    return weeks;
+  }
+
+  /* One short line, in your language, from the local model. Never given a
+     number to work out and never trusted: too long, too strange, or no answer
+     at all and your own line is used. Cached, so a daily quota costs one call
+     for the whole mission, and it is skipped entirely when the model is off. */
+  function shortener() {
+    const seen = new Map();
+    const has = !!(window.kd && window.kd.ai && window.kd.ai.local);
+    let budget = 14;
+    return async function short(line) {
+      if (!has || budget <= 0) return line;
+      if (seen.has(line)) return seen.get(line);
+      budget--;
+      let out = line;
+      try {
+        const r = await window.kd.ai.local(
+          'You rewrite one task into a short imperative. Keep every number exactly as given. Answer with the task only, no quotes, no explanation, max 12 words.',
+          'Rewrite as one short task: ' + line, 'ollama');
+        const a = String((r && r.answer) || '').split('\n').map((x) => x.trim()).filter(Boolean)[0] || '';
+        const clean = a.replace(/^["'`\-*\d.\s]+/, '').replace(/["'`]+$/, '').trim();
+        const numbers = (s) => (String(s).match(/\d+/g) || []).join(',');
+        if (clean.length >= 8 && clean.length <= 90 && clean.split(/\s+/).length <= 14 && numbers(clean) === numbers(line)) out = clean;
+      } catch (e) {}
+      seen.set(line, out);
+      return out;
+    };
+  }
+
   async function planWithKai() {
     if (planning) return
-    if (!email) { setPlanMsg('Sign in first'); setTimeout(() => setPlanMsg(''), 2200); return }
-    if (!WORKER_URL) { setPlanMsg('Connect an AI endpoint in .env to enable this'); setTimeout(() => setPlanMsg(''), 3000); return }
-    setPlanning(true); setPlanMsg('KAI is planning your mission…')
-    // Context so KAI plans around your real life, not blind: your profile, your
-    // recent pace, and this week's fixed calendar commitments.
-    const profile = (() => { try { const p = JSON.parse(localStorage.getItem('grow_coach_profile')); return p ? { role: p.role, problem: p.problem } : {} } catch { return {} } })()
-    const wk = startOfWeekMon(now || new Date())
-    let done = 0, planned = 0
-    for (let i = 0; i < 7; i++) { const list = tasks[dk(new Date((now || new Date()).getTime() - i * 864e5))] || []; planned += list.length; done += list.filter((t) => t.done).length }
-    const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-    const commitments = []
-    for (let i = 0; i < 7; i++) { const d = new Date(wk.getTime() + i * 864e5); dayEventsFor(d).forEach((e) => { const s = new Date(e.start); commitments.push(dayNames[i] + ' ' + s.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + ' ' + (e.summary || 'busy')) }) }
-    // Journal: recent notes from the growth journal so KAI knows where you are.
-    let journal = ''
-    try { const mems = (await window.kd?.memories?.get?.()) || []; journal = mems.filter((m) => m && m.note).slice(-6).map((m) => m.note).join(' · ').slice(0, 900) } catch (e) {}
+    const goal = (mission.title || '').trim()
+    const ctx = (mission.strategy || '').trim().slice(0, 20000)
+    if (!ctx) { setPlanMsg('No strategy saved for this mission yet, so there is nothing to plan from.'); setTimeout(() => setPlanMsg(''), 6000); return }
+    const weeksRead = readStrategy(ctx)
+    if (!weeksRead.filter(Boolean).length) {
+      setPlanMsg('The saved strategy has no weeks in it (WEEK 1, WEEK 2, and so on), so there is nothing to plan from.')
+      setTimeout(() => setPlanMsg(''), 8000); return
+    }
+    setPlanning(true)
     try {
-      const res = await fetch(WORKER_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'plan', email, northStar: north, mission: { title: mission.title, months: mission.months }, weeks: missionWeeks, week: missionWeek, description: mission.description || '', strategy: mission.strategy || '', profile, journal, progress: { done, planned }, commitments }) })
-      const data = await res.json()
-      const p = data && data.plan
-      // New shape: p.calendar = [{week, days}] for ALL weeks. Old shape: p.days (this week only).
-      const cal = p && (Array.isArray(p.calendar) ? p.calendar : (p.days ? [{ week: missionWeek, days: p.days }] : null))
-      if (p && cal) {
-        // The plan is written starting from THIS week, so stamp the start date to match.
-        // Otherwise the mission window drifts off the plan and reports old days.
-        setMission((m) => ({ ...m, weeks: Array.isArray(p.weeks) ? p.weeks.slice(0, missionWeeks) : m.weeks, startISO: new Date().toISOString() }))
-        const base = startOfWeekMon(now || new Date())
-        const startKey = dk(base)
-        const todayK = dk(midnight(now || new Date()))
-        const order = { mon: 0, tue: 1, wed: 2, thu: 3, fri: 4, sat: 5, sun: 6 }
-        // Exactly the horizon asked for, no more no less: drop any week the model
-        // returned past the mission length.
-        const capped = cal.filter((w) => Math.max(0, (parseInt(w.week) || 1) - 1) < missionWeeks).slice(0, missionWeeks)
-        setTasks((all) => {
-          // Keep the past as history; rebuild everything from this week forward so an
-          // older, longer plan does not leave orphan tasks behind the new horizon.
-          const copy = {}
-          Object.keys(all).forEach((k) => { if (k < startKey) copy[k] = all[k] })
-          capped.forEach((wkObj) => {
-            const wIdx = Math.max(0, (parseInt(wkObj.week) || 1) - 1) // week 1 => this week, then forward
-            const days = wkObj.days || {}
-            Object.keys(order).forEach((dn) => {
-              const d = new Date(base.getTime() + (wIdx * 7 + order[dn]) * 864e5); const k2 = dk(d)
-              if (k2 < todayK) return  // days already gone this week stay blank; the plan starts today
-              const arr = (days[dn] || []).filter(Boolean).map((txt) => ({ id: uid(), text: String(txt).slice(0, 160), time: null, dur: 60, done: false }))
-              if (arr.length) copy[k2] = arr
-            })
-          })
-          return copy
+      const nowD = now || new Date()
+      const thisMon = startOfWeekMon(nowD)
+      const todayMs = midnight(nowD).getTime()
+      const workDays = missionWorkDays(mission)
+      const weeksN = missionWeeks
+      const window0 = dayWindow(mission)
+      const habitsBusy = (mission.habits || []).filter((h) => h && h.text && h.time != null)
+        .map((h) => [h.time, (h.end != null && h.end > h.time) ? h.end : h.time + (h.dur || 30)])
+      const short = shortener()
+      setPlanMsg('Reading your strategy…')
+
+      /* KEEP WHAT IS YOURS. Days before today are never touched, and on the
+         days ahead anything you wrote by hand stays; only the blocks a plan
+         made before are replaced. */
+      const kept = {}
+      Object.keys(tasks || {}).forEach((k) => {
+        const list = (tasks[k] || []).filter((t) => t && (t.text || '').trim())
+        if (!list.length) return
+        if (k < dk(nowD)) { kept[k] = list; return }
+        const mine = list.filter((t) => !t.planned)
+        if (mine.length) kept[k] = mine
+      })
+
+      const next = Object.assign({}, kept)
+      const themes = []
+      let placed = 0, daysFilled = 0
+      const emptyWeeks = []
+      const thin = []
+
+      for (let w = 0; w < weeksN; w++) {
+        const wk = weeksRead[w] || weeksRead[weeksRead.length - 1] || null
+        themes.push(wk && wk.theme ? 'Week ' + (w + 1) + ': ' + wk.theme : '')
+        const wkMon = new Date(thisMon.getTime() + w * 7 * 864e5)
+        const days = []
+        for (let i = 0; i < 7; i++) {
+          const d = new Date(wkMon.getTime() + i * 864e5)
+          if (midnight(d).getTime() < todayMs) continue
+          const gd = d.getDay()
+          if (!workDays.includes(gd)) continue
+          const h = hoursFor(mission, gd)
+          if (h > 0) days.push({ key: dk(d), gd: gd, hours: h })
+        }
+        if (!days.length) continue
+        if (!wk || !wk.items.length) { emptyWeeks.push(w + 1); continue }
+
+        /* WHAT GOES WHERE, decided here and not by a model.
+           every day  -> on all of them
+           a named day -> only that one
+           the rest   -> dealt round the week, so no day is a copy of the last */
+        const every = wk.items.filter((it) => it.everyDay && !it.days.length)
+        const named = wk.items.filter((it) => it.days.length)
+        const rest  = wk.items.filter((it) => !it.everyDay && !it.days.length)
+        const perDay = {}
+        days.forEach((s, i) => {
+          const mine = every.slice()
+          named.forEach((it) => { if (it.days.indexOf(s.gd) >= 0) mine.push(it) })
+          for (let r = i; r < rest.length; r += days.length) mine.push(rest[r])
+          perDay[s.key] = mine
         })
-        setPlanMsg('KAI planned ' + capped.length + (capped.length === 1 ? ' week' : ' weeks') + '. Open Week to see every day, set times, fill your calendar.')
-      } else if (data && data.locked) { setPlanMsg('KAI planning is a membership feature.') }
-      else { setPlanMsg('Could not plan right now. Try again.') }
-    } catch (e) { setPlanMsg('Could not plan right now. Try again.') }
+
+        for (const s of days) {
+          let list = perDay[s.key]
+          if (!list.length) continue
+          /* HOW LONG EACH ONE GETS. The day is its own hours, a tenth kept
+             back so a plan is not a wall, and never longer than your waking
+             hours. Blocks are 30 to 120 minutes and never overlap a habit or
+             something already on the calendar. */
+          const cap = Math.min(Math.round(s.hours * 60 * 0.9), window0.end - window0.start)
+          const most = Math.max(1, Math.min(7, Math.floor(cap / 30)))
+          if (list.length > most) list = list.slice(0, most)
+          const share = Math.max(30, Math.min(120, Math.round((cap / list.length) / 15) * 15))
+          const evBusy = dayEventsFor(new Date(s.key + 'T00:00:00')).map((e) => { const st = new Date(e.start), en = new Date(e.end); return [st.getHours() * 60 + st.getMinutes(), en.getHours() * 60 + en.getMinutes()] })
+          const busy = evBusy.concat(habitsBusy, (next[s.key] || []).filter((t) => t.time != null).map((t) => [t.time, t.end != null && t.end > t.time ? t.end : t.time + (t.dur || 60)]))
+            .filter((b) => b[1] > b[0])
+          const rows = []
+          const said = new Set((next[s.key] || []).map((t) => String(t.text || '').toLowerCase()))
+          let cursor = window0.start
+          for (const it of list) {
+            const text = (await short(it.text)).slice(0, 160)
+            if (said.has(text.toLowerCase())) continue            // never the same task twice in a day
+            let guard = 0
+            while (cursor + share <= window0.end && guard++ < 400) {
+              const hit = busy.find(([bs, be]) => cursor < be && cursor + share > bs)
+              if (!hit) break
+              cursor = hit[1] + 5
+            }
+            if (cursor + share > window0.end) break               // the day is full, the rest is dropped on purpose
+            said.add(text.toLowerCase())
+            rows.push({ id: uid(), text: text, time: cursor, end: cursor + share, dur: share, done: false, planned: true })
+            busy.push([cursor, cursor + share])
+            cursor += share + 10                                   // ten minutes between blocks
+            placed++
+          }
+          if (rows.length) {
+            next[s.key] = (next[s.key] || []).concat(rows); daysFilled++
+            const mins = rows.reduce((a, r) => a + r.dur, 0)
+            if (mins < cap * 0.6) thin.push(s.key)          // the week ran out of lines before the day ran out of hours
+          }
+        }
+        setPlanMsg('Planned week ' + (w + 1) + ' of ' + weeksN + '…')
+      }
+
+      /* The mission keeps its clock and its themes. Planning is not a restart. */
+      setTasks(next)
+      setMission((m) => ({ ...m, weeks: themes.some(Boolean) ? themes : m.weeks }))
+      setPlanMsg(placed
+        ? (placed + ' task' + (placed === 1 ? '' : 's') + ' across ' + daysFilled + ' day' + (daysFilled === 1 ? '' : 's') + ', straight from your strategy.'
+           + (emptyWeeks.length ? ' Week ' + emptyWeeks.join(', ') + ' had nothing to plan from: add its lines to the strategy.' : '')
+           + (thin.length ? ' ' + thin.length + ' day' + (thin.length === 1 ? '' : 's') + ' came out under half full because those weeks have few lines. Give them more, or shorten your hours.' : '')
+           + ' Your own tasks were kept. Open any day and Fill my calendar to book it.')
+        : 'Nothing to plan. Your strategy has weeks but no lines with real actions or numbers in them.')
+    } catch (e) { setPlanMsg('Could not plan: ' + (e && e.message ? e.message : 'something went wrong') + '.') }
     setPlanning(false)
-    setTimeout(() => setPlanMsg(''), 4000)
+    setTimeout(() => setPlanMsg(''), 9000)
   }
 
   // next 21 days for the week planner
@@ -505,6 +768,8 @@ export default function GrowView({ events = [], now, onCreateEvent, onUpdateEven
   const weekGroups = useMemo(() => { const g = []; for (let i = 0; i < upcoming.length; i += 7) { const idx = i / 7; g.push({ idx, dates: upcoming.slice(i, i + 7), theme: (Array.isArray(mission.weeks) && mission.weeks[idx]) || '' }) } return g }, [upcoming, mission.weeks])
   const weekBase = missionAnchor.startMon
   const currentWeekIdx = Math.max(0, Math.floor((midnight(viewDate).getTime() - weekBase.getTime()) / (7 * 864e5)))
+  // "now" is the REAL current week (from today), not whatever day you clicked.
+  const nowWeekIdx = Math.max(0, Math.floor((midnight(now || new Date()).getTime() - weekBase.getTime()) / (7 * 864e5)))
   const [openWeeks, setOpenWeeks] = useState(() => new Set([0]))
   useEffect(() => { setOpenWeeks((prev) => prev.has(currentWeekIdx) ? prev : new Set(prev).add(currentWeekIdx)) }, [currentWeekIdx])
   const toggleWeek = (i) => setOpenWeeks((prev) => { const n = new Set(prev); n.has(i) ? n.delete(i) : n.add(i); return n })
@@ -608,7 +873,7 @@ export default function GrowView({ events = [], now, onCreateEvent, onUpdateEven
       {/* tabs */}
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 18 }}>
         <div style={{ display: 'inline-flex', background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 12, overflow: 'hidden' }}>
-          {['stats', 'today', 'week', 'month', 'year', 'decade'].map((s) => (
+          {['today', 'week', 'month', 'year', 'decade'].map((s) => (
             <button key={s} onClick={() => setSub(s)} style={{ background: sub === s ? 'var(--gold)' : 'transparent', color: sub === s ? 'var(--on-gold)' : 'var(--muted)', border: 'none', fontWeight: 700, fontSize: 13, padding: '9px 17px', cursor: 'pointer', textTransform: 'capitalize' }}>{s}</button>
           ))}
         </div>
@@ -631,27 +896,9 @@ export default function GrowView({ events = [], now, onCreateEvent, onUpdateEven
           {(sub === 'today' || sub === 'week' || sub === 'month') && (
           <div className="panel" style={{ marginBottom: 18, background: 'rgba(245,208,96,0.06)', borderColor: 'var(--teal-dim)' }}>
             {editMission ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <input autoFocus value={mission.title} onChange={(e) => setMission((m) => ({ ...m, title: e.target.value }))} placeholder="Mission (e.g. Master marketing)" style={{ flex: 1, minWidth: 220, background: 'var(--bg)', border: '1px solid var(--teal-dim)', borderRadius: 10, color: 'var(--text)', fontSize: 16, fontWeight: 800, padding: '10px 12px' }} />
-                  <select value={missionWeeks} onChange={(e) => setMission((m) => ({ ...m, horizonWeeks: parseInt(e.target.value) }))} title="How long is this mission" style={{ background: 'var(--bg)', border: '1px solid var(--teal-dim)', borderRadius: 10, color: 'var(--text)', fontSize: 15, fontWeight: 700, padding: '10px' }}>
-                    {HORIZONS.map((h) => <option key={h.w} value={h.w}>{h.label}</option>)}
-                  </select>
-                  <button onClick={saveMission} style={{ ...btn, background: 'var(--gold)', color: 'var(--on-gold)', border: 'none' }}>Save</button>
-                </div>
-                <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--muted)', marginTop: 4 }}>What this is</div>
-                <textarea value={mission.description || ''} onChange={(e) => setMission((m) => ({ ...m, description: e.target.value }))} placeholder="What is this actually? What it is, what it sells, who it's for, where you are today. Context so KAI plans off the real thing." style={{ width: '100%', boxSizing: 'border-box', background: 'var(--bg)', border: '1px solid var(--teal-dim)', borderRadius: 10, color: 'var(--text)', fontSize: 15, lineHeight: 1.6, padding: '16px 18px', resize: 'vertical', minHeight: 200, fontFamily: '-apple-system, system-ui, sans-serif' }} />
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 4 }}>
-                  <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--gold)' }}>The {horizonLabel(missionWeeks)} strategy · paste or drop a file</div>
-                  <input ref={stratFileRef} type="file" accept=".pdf,.docx,.txt,.md,.markdown,.csv,.rtf,.json,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; ingestStrategyFile(f) }} />
-                  <button type="button" onClick={() => stratFileRef.current && stratFileRef.current.click()} style={{ ...btn, padding: '6px 12px', fontSize: 12.5, borderColor: 'var(--gold)', color: 'var(--gold)' }}>📎 Attach PDF / Word / text</button>
-                  {fileMsg && <span className="muted" style={{ fontSize: 12 }}>{fileMsg}</span>}
-                </div>
-                <textarea value={mission.strategy || ''} onChange={(e) => setMission((m) => ({ ...m, strategy: e.target.value }))}
-                  onDragOver={(e) => { e.preventDefault(); if (!dropOver) setDropOver(true) }}
-                  onDragLeave={() => setDropOver(false)}
-                  onDrop={(e) => { e.preventDefault(); setDropOver(false); const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) ingestStrategyFile(f) }}
-                  placeholder={'Paste your full strategy here (from Claude chat or wherever), or drop a PDF / Word doc onto this box. KAI does NOT invent one. It takes THIS and spreads it across your ' + horizonLabel(missionWeeks) + ' into hard daily execution: the phases, channels, campaigns, milestones. Give it all.'} style={{ width: '100%', boxSizing: 'border-box', background: dropOver ? 'rgba(245,208,96,0.10)' : 'var(--bg)', border: (dropOver ? '2px dashed' : '1px solid') + ' var(--gold)', borderRadius: 10, color: 'var(--text)', fontSize: 15, lineHeight: 1.6, padding: '16px 18px', resize: 'vertical', minHeight: 340, fontFamily: '-apple-system, system-ui, sans-serif' }} />
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                <input autoFocus value={mission.title} onChange={(e) => setMission((m) => ({ ...m, title: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') saveMission() }} placeholder="Mission (e.g. Master marketing)" style={{ flex: 1, minWidth: 220, background: 'var(--bg)', border: '1px solid var(--teal-dim)', borderRadius: 10, color: 'var(--text)', fontSize: 16, fontWeight: 800, padding: '10px 12px' }} />
+                <button onClick={saveMission} style={{ ...btn, background: 'var(--gold)', color: 'var(--on-gold)', border: 'none' }}>Save</button>
               </div>
             ) : (
               <div onDoubleClick={openMissionEdit} title="Double-click to edit the mission" style={{ cursor: 'pointer', userSelect: 'none' }}>
@@ -661,9 +908,7 @@ export default function GrowView({ events = [], now, onCreateEvent, onUpdateEven
                     <span style={{ fontWeight: 900, fontSize: 18 }}>Current mission · {mission.title}</span>
                   </div>
                   <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                    {planMsg && <span className="muted" style={{ fontSize: 12.5 }}>{planMsg}</span>}
                     <button onClick={(e) => { e.stopPropagation(); openMissionEdit() }} style={btn}>Edit</button>
-                    <button onClick={(e) => { e.stopPropagation(); planWithKai() }} disabled={planning} style={{ ...btn, background: 'var(--gold)', color: 'var(--on-gold)', border: 'none', opacity: planning ? 0.6 : 1 }}>{planning ? 'Planning…' : '✦ Plan with KAI'}</button>
                   </div>
                 </div>
                 <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>{horizonLabel(missionWeeks)} lock-in · Week {Math.min(missionWeek, missionWeeks)} of {missionWeeks} · click Edit to change</div>
@@ -679,8 +924,7 @@ export default function GrowView({ events = [], now, onCreateEvent, onUpdateEven
                     {missionQuote.by && <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--muted)', marginTop: 10 }}>by {missionQuote.by}</div>}
                   </div>
                 </div>
-                <div style={{ fontSize: 12, marginTop: 12, color: mission.strategy ? 'var(--done)' : 'var(--gold)', fontWeight: 700 }}>{mission.strategy ? '✓ Strategy loaded · KAI spreads it across your days' : '↳ Click Edit to add the description & strategy so KAI plans off the real thing'}</div>
-                <div style={{ height: 8, borderRadius: 6, background: '#1c2527', overflow: 'hidden', marginTop: 12 }}><span style={{ display: 'block', height: '100%', width: Math.min(100, (missionWeek / missionWeeks) * 100) + '%', background: 'linear-gradient(90deg,var(--gold),var(--gold-2))' }} /></div>
+                <div style={{ height: 8, borderRadius: 6, background: '#1c2527', overflow: 'hidden', marginTop: 16 }}><span style={{ display: 'block', height: '100%', width: Math.min(100, (missionWeek / missionWeeks) * 100) + '%', background: 'linear-gradient(90deg,var(--gold),var(--gold-2))' }} /></div>
               </div>
             )}
           </div>
@@ -692,7 +936,12 @@ export default function GrowView({ events = [], now, onCreateEvent, onUpdateEven
       {sub === 'today' && (
         <div className="panel">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 8 }}>
-            <div style={{ fontWeight: 900, fontSize: 19 }}>{isToday ? 'Today · ' : ''}{fmtDay(viewDate)}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button onClick={() => setViewDate((d) => midnight(new Date(midnight(d).getTime() - 864e5)))} title="Yesterday" style={{ ...btn, padding: '4px 12px', fontSize: 18, lineHeight: 1 }}>‹</button>
+              <div style={{ fontWeight: 900, fontSize: 19, minWidth: 190, textAlign: 'center' }}>{isToday ? 'Today · ' : ''}{fmtDay(viewDate)}</div>
+              <button onClick={() => setViewDate((d) => midnight(new Date(midnight(d).getTime() + 864e5)))} title="Tomorrow" style={{ ...btn, padding: '4px 12px', fontSize: 18, lineHeight: 1 }}>›</button>
+              {!isToday && <button onClick={() => setViewDate(midnight(now || new Date()))} title="Back to today" style={{ ...btn, padding: '4px 12px', fontSize: 13 }}>Today</button>}
+            </div>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
               {fillMsg && <span className="muted" style={{ fontSize: 13 }}>{fillMsg}</span>}
               <button onClick={fillCalendar} style={{ ...btn, background: 'var(--gold)', color: 'var(--on-gold)', border: 'none' }}>↦ Fill my calendar</button>
@@ -701,7 +950,7 @@ export default function GrowView({ events = [], now, onCreateEvent, onUpdateEven
           <div className="muted" style={{ fontSize: 13, marginBottom: 14 }}>Your kill list. Set a start and a finish time on each, then fill your calendar. Top 3 are your non-negotiables. Anything not checked by its finish time counts as missed.</div>
           {(() => { const n = dayTasks.filter(isOverdue).length; return n > 0 ? <div style={{ fontSize: 13, fontWeight: 800, color: 'var(--red)', marginBottom: 12 }}>⚠ {n} not done {dayIsPast ? 'that day' : 'and past their finish time'}. You came up short. Check them off to fix your score.</div> : null })()}
           <BulkBar k={key} />
-          <TaskList tasks={dayTasks} clash={clash} onText={(id, v) => patchTask(key, id, { text: v })} onTime={changeTime} onEnd={(id, v) => patchTask(key, id, { end: hhmmToMin(v) })} onDur={(id, v) => patchTask(key, id, { dur: v })} onDone={(id) => patchTask(key, id, { done: !dayTasks.find((t) => t.id === id).done })} onDel={(id) => removeTask(key, id)} overdue={isOverdue} selectable selIds={selIds} onToggleSel={toggleSel} onMenu={(e, id) => openMenu(e, id, key)} nonNeg onCommit={(id, v) => commitTask(key, id, v)} tbLine={tbLine} />
+          <TaskList tasks={dayTasks} clash={clash} onText={(id, v) => patchTask(key, id, { text: v })} onTime={changeTime} onEnd={(id, v) => patchTask(key, id, { end: hhmmToMin(v) })} onDur={(id, v) => patchTask(key, id, { dur: v })} onDone={(id) => patchTask(key, id, { done: !(dayTasks.find((t) => t.id === id) || {}).done })} onDel={(id) => removeTask(key, id)} overdue={isOverdue} selectable selIds={selIds} onToggleSel={toggleSel} onMenu={(e, id) => openMenu(e, id, key)} nonNeg onCommit={(id, v) => commitTask(key, id, v)} tbLine={tbLine} />
           <button onClick={() => addTask(key)} style={addRow}>+ Add a task</button>
           {renderPaste(key)}
         </div>
@@ -716,6 +965,7 @@ export default function GrowView({ events = [], now, onCreateEvent, onUpdateEven
             {weekGroups.map((wg) => {
               const open = openWeeks.has(wg.idx)
               const isCur = wg.idx === currentWeekIdx
+              const isNow = wg.idx === nowWeekIdx
               const wdone = wg.dates.reduce((a, d) => a + (tasks[dk(d)] || []).filter((t) => t.done).length, 0)
               const wtot = wg.dates.reduce((a, d) => a + (tasks[dk(d)] || []).length, 0)
               const theme = wg.theme ? wg.theme.replace(/^Week\s*\d+\s*[:\-–]\s*/i, '') : ''
@@ -723,7 +973,7 @@ export default function GrowView({ events = [], now, onCreateEvent, onUpdateEven
                 <div key={wg.idx} style={{ border: '1px solid ' + (isCur ? 'var(--gold)' : 'var(--line)'), borderRadius: 12, overflow: 'hidden' }}>
                   <button onClick={() => toggleWeek(wg.idx)} style={{ width: '100%', textAlign: 'left', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, background: isCur ? 'rgba(245,208,96,0.08)' : 'var(--bg)', border: 'none', padding: '11px 14px', cursor: 'pointer' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                      <span style={{ fontWeight: 800, fontSize: 14, color: isCur ? 'var(--gold)' : 'var(--text)' }}>Week {wg.idx + 1}{isCur ? ' · now' : ''}</span>
+                      <span style={{ fontWeight: 800, fontSize: 14, color: (isCur || isNow) ? 'var(--gold)' : 'var(--text)' }}>Week {wg.idx + 1}{isNow ? ' · now' : ''}</span>
                       {theme && <span className="muted" style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{theme}</span>}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
@@ -757,7 +1007,7 @@ export default function GrowView({ events = [], now, onCreateEvent, onUpdateEven
           <div style={{ borderTop: '1px solid var(--line)', paddingTop: 16 }}>
             <div style={{ fontWeight: 800, fontSize: 16, marginBottom: 10 }}>{fmtDay(viewDate)}</div>
             <BulkBar k={key} />
-            <TaskList tasks={dayTasks} clash={clash} onText={(id, v) => patchTask(key, id, { text: v })} onTime={changeTime} onEnd={(id, v) => patchTask(key, id, { end: hhmmToMin(v) })} onDur={(id, v) => patchTask(key, id, { dur: v })} onDone={(id) => patchTask(key, id, { done: !dayTasks.find((t) => t.id === id).done })} onDel={(id) => removeTask(key, id)} overdue={isOverdue} selectable selIds={selIds} onToggleSel={toggleSel} onMenu={(e, id) => openMenu(e, id, key)} onCommit={(id, v) => commitTask(key, id, v)} tbLine={tbLine} onDragStart={(id) => { const ids = selIds.has(id) && selIds.size ? [...selIds] : [id]; dragTask.current = { ids, fromKey: key } }} />
+            <TaskList tasks={dayTasks} clash={clash} onText={(id, v) => patchTask(key, id, { text: v })} onTime={changeTime} onEnd={(id, v) => patchTask(key, id, { end: hhmmToMin(v) })} onDur={(id, v) => patchTask(key, id, { dur: v })} onDone={(id) => patchTask(key, id, { done: !(dayTasks.find((t) => t.id === id) || {}).done })} onDel={(id) => removeTask(key, id)} overdue={isOverdue} selectable selIds={selIds} onToggleSel={toggleSel} onMenu={(e, id) => openMenu(e, id, key)} onCommit={(id, v) => commitTask(key, id, v)} tbLine={tbLine} onDragStart={(id) => { const ids = selIds.has(id) && selIds.size ? [...selIds] : [id]; dragTask.current = { ids, fromKey: key } }} />
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 4 }}>
               <button onClick={() => addTask(key)} style={addRow}>+ Add a task for this day</button>
               <button onClick={fillCalendar} style={{ ...btn, background: 'var(--gold)', color: 'var(--on-gold)', border: 'none' }}>↦ Fill calendar for this day</button>
@@ -771,21 +1021,18 @@ export default function GrowView({ events = [], now, onCreateEvent, onUpdateEven
       {sub === 'month' && (
         <div className="panel">
           <div style={{ fontWeight: 900, fontSize: 19, marginBottom: 4 }}>Mission · {mission.title}</div>
-          <div className="muted" style={{ fontSize: 13, marginBottom: 14 }}>{horizonLabel(missionWeeks)}, {missionWeeks} weeks. {mission.weeks ? 'KAI broke it into weekly themes. Open a week in the Week tab to work its days.' : 'Use Plan with KAI up top to break it into weekly themes.'}</div>
-          {Array.isArray(mission.weeks) && mission.weeks.length ? (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 10 }}>
-              {mission.weeks.map((w, i) => (
-                <div key={i} style={{ background: 'var(--bg)', border: '1px solid ' + (i + 1 === missionWeek ? 'var(--gold)' : 'var(--line)'), borderRadius: 12, padding: '12px 14px' }}>
-                  <div style={{ fontWeight: 800, fontSize: 13.5, color: i + 1 === missionWeek ? 'var(--gold)' : 'var(--text)' }}>{w}{i + 1 === missionWeek ? '  · now' : ''}</div>
-                </div>
-              ))}
-            </div>
-          ) : <div className="muted" style={{ fontSize: 14, padding: '10px 0' }}>No plan yet.</div>}
+          <div className="muted" style={{ fontSize: 13, marginBottom: 14 }}>{horizonLabel(missionWeeks)}, {missionWeeks} weeks. Open the Week tab to plan and work each day.</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 10 }}>
+            {Array.from({ length: missionWeeks }, (_, i) => (
+              <div key={i} style={{ background: 'var(--bg)', border: '1px solid ' + (i + 1 === missionWeek ? 'var(--gold)' : 'var(--line)'), borderRadius: 12, padding: '12px 14px' }}>
+                <div style={{ fontWeight: 800, fontSize: 13.5, color: i + 1 === missionWeek ? 'var(--gold)' : 'var(--muted)' }}>Week {i + 1}{i + 1 === missionWeek ? '  · now' : ''}</div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
       {sub === 'year' && <YearLadder north={north} now={now} />}
       {sub === 'decade' && <SimpleGoal title="The decade" sub={north} big />}
-      {sub === 'stats' && <Stats tasks={missionTasks} allTasks={tasks} now={now} anchor={missionAnchor} weeks={missionWeeks} />}
     </div>
   )
 }

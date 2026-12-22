@@ -1,14 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { SYNC_API } from './config.js'
 
-// One Out Past account across Mac and phone. This talks to a sync backend and
-// syncs the shared fields: north star, mission, and tasks. Self-contained so it
-// never touches the rest of the app's state directly; it writes localStorage and
-// reloads when the remote is newer, and polls to push local changes up.
-// Cloud sync is OPTIONAL: with no SYNC_API configured (VITE_SYNC_API in .env),
-// the whole engine stays silent and the app runs purely local.
+// One Out Past Focus account across Mac and phone. This talks to the same backend the
+// phone uses (grow-8l6.pages.dev/account) and syncs the shared fields:
+// north star, mission, and tasks. Self-contained so it never touches the rest
+// of the app's state directly; it writes localStorage and reloads when the
+// remote is newer, and polls to push local changes up.
 
-const API = SYNC_API ? SYNC_API + '/account' : ''
+const API = 'https://grow-8l6.pages.dev/account'
 
 const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v } catch { return d } }
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} }
@@ -50,7 +48,7 @@ function macMergeIn(d) {
 }
 
 // ---- Memory photos: shrink on the Mac, upload once, sync the notes ----
-const MEDIA_UP = SYNC_API ? SYNC_API + '/media/upload' : ''
+const MEDIA_UP = 'https://grow-8l6.pages.dev/media/upload'
 const keyFor = (p) => { let h = 0; const s = String(p); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return 'p' + h.toString(36) }
 const uploaded = () => load('grow_uploaded_media', [])
 const markUploaded = (k) => { const a = uploaded(); if (!a.includes(k)) { a.push(k); save('grow_uploaded_media', a) } }
@@ -89,7 +87,6 @@ async function refreshPhotos(token) {
       const p = a && (a.display || a.path)
       if (!p || !a.isImage) continue
       const k = keyFor(p)
-      if (!MEDIA_UP) continue
       if (!uploaded().includes(k)) {
         try {
           const dataUrl = await window.kd.media.readDataUrl(p)
@@ -235,7 +232,6 @@ function sigIn(b) {
 }
 
 async function api(payload) {
-  if (!API) return {}   // cloud sync disabled: no endpoint configured
   const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
   return r.json()
 }
@@ -247,7 +243,6 @@ export function SyncEngine() {
   const [tick, setTick] = useState(0)
   const lastSig = useRef(sig(macToBlob()))
   useEffect(() => {
-    if (!SYNC_API) return   // cloud sync disabled: run fully local
     const acc0 = load('grow_account', null)
     if (!acc0 || !acc0.token) {
       // watch for a sign-in happening in Settings
@@ -307,9 +302,8 @@ export default function SyncPanel() {
   }
 
   function googleSignIn() {
-    if (!SYNC_API) { setMsg('Cloud sync is not configured. Set VITE_SYNC_API in .env to enable it.'); return }
     const sid = 'mac_' + Math.random().toString(36).slice(2) + Date.now()
-    const url = SYNC_API + '/oauth/start?sid=' + encodeURIComponent(sid)
+    const url = 'https://grow-8l6.pages.dev/oauth/start?sid=' + encodeURIComponent(sid)
     try { window.kd && window.kd.content && window.kd.content.open(url) } catch (e) { window.open(url, '_blank') }
     setMsg('Waiting for Google. Finish in your browser, then come back here.')
     let tries = 0
@@ -348,7 +342,7 @@ export default function SyncPanel() {
 
   return (
     <div style={{ marginTop: 24, paddingTop: 20, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-      <div style={{ fontWeight: 700, marginBottom: 4, color: 'var(--text)' }}>Your Out Past account</div>
+      <div style={{ fontWeight: 700, marginBottom: 4, color: 'var(--text)' }}>Your Out Past Focus account</div>
       <div className="muted" style={{ marginBottom: 10 }}>
         Sign in and your mission, tasks, calendar and photo journal follow you to your phone.
       </div>

@@ -1,5 +1,5 @@
 // KB — Kidus Brain
-// A brain baked inside Out Past. Distilled lessons from 40+ respected people, kept
+// A brain baked inside Out Past Focus. Distilled lessons from 40+ respected people, kept
 // as plain text. KAI (Grow AI) answers from this brain with pure code:
 //   1. match the question to a lesson (intent + synonyms, no AI)
 //   2. read the user's real calendar numbers (no AI)
@@ -764,6 +764,133 @@ export function restPushback(profile) {
   return { text: `Hold up${name ? ', ' + name : ''}. You're telling me to block a whole work day for rest. If this is a real, planned recovery day, say it again with "confirm" and I'll book it, no argument. But if you're about to torch a business day on nothing, that's the one I won't rubber-stamp. What's the reason?`, matched: true }
 }
 
+// ---- "what do I have to do" — the kill list (to-dos), coded, no tokens ------
+// Reads the actual task list off storage (the same kill list the Planning page
+// writes), not the calendar. "What do I have to DO" is about tasks, not blocks.
+const K_TASKS_KEY = 'grow_tasks'
+function loadTasksMap() { try { return JSON.parse(localStorage.getItem(K_TASKS_KEY) || '{}') || {} } catch (e) { return {} } }
+function dayKeyLocal(d) { const x = new Date(d); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0') }
+function minLabel(min) { if (min == null) return ''; const h = Math.floor(min / 60), m = min % 60; const ap = h < 12 ? 'AM' : 'PM'; let hh = h % 12; if (hh === 0) hh = 12; return hh + (m ? ':' + String(m).padStart(2, '0') : '') + ' ' + ap }
+const TODO_Q = [' what do i have to do', ' what do i need to do', ' what do i gotta do', ' what do i got to do', ' what should i do', ' what should i work on', ' what am i supposed to do', ' what do i do today', ' what needs doing', ' what needs to get done', ' what do i have to get done', ' my tasks', ' my task', ' to do list', ' todo list', ' my to do', ' my todo', ' my to dos', ' whats on my list', ' what is on my list', ' whats my list', ' things to do', ' my kill list', ' whats my task', ' what are my tasks']
+export function isTodoQuestion(q) {
+  if (!q) return false
+  const s = ' ' + q.toLowerCase().replace(/[^a-z0-9'\s]/g, ' ').replace(/\s+/g, ' ').trim() + ' '
+  return TODO_Q.some(p => s.includes(p))
+}
+export function answerTodo(profile, question, now = new Date()) {
+  const name = profile && profile.name ? profile.name : ''
+  const tasks = loadTasksMap()
+  const s = (question || '').toLowerCase()
+  const undone = (list) => (list || []).filter(t => t && t.text && !t.done)
+  let target = new Date(now)
+  const askedTomorrow = /\btomorrow\b|\btmrw\b|\btmr\b/.test(s)
+  if (askedTomorrow) target.setDate(target.getDate() + 1)
+  let list = undone(tasks[dayKeyLocal(target)])
+  let dk = dayKeyLocal(target)
+  // Today (or the named day) is empty — roll forward to the next day that has tasks.
+  if (!list.length && !askedTomorrow) {
+    for (let i = 1; i <= 21; i++) {
+      const d = new Date(now); d.setDate(d.getDate() + i)
+      const l = undone(tasks[dayKeyLocal(d)])
+      if (l.length) { list = l; target = d; dk = dayKeyLocal(d); break }
+    }
+  }
+  if (!list.length) return { text: `Your kill list is empty${name ? ', ' + name : ''} — nothing queued. Tell me what to get done and I'll put it on your day.`, matched: true }
+  const todayK = dayKeyLocal(now); const tomorrowK = dayKeyLocal(new Date(now.getTime() + 864e5))
+  const whenLabel = dk === todayK ? 'today' : dk === tomorrowK ? 'tomorrow' : new Date(target).toLocaleDateString(undefined, { weekday: 'long' })
+  const sorted = list.slice().sort((a, b) => (a.time == null ? 1e9 : a.time) - (b.time == null ? 1e9 : b.time))
+  const lines = [`${sorted.length === 1 ? 'One thing' : sorted.length + ' things'} to do ${whenLabel}:`]
+  sorted.slice(0, 12).forEach(t => lines.push(`• ${t.text}${t.time != null ? ` (${minLabel(t.time)})` : ''}`))
+  if (sorted.length > 12) lines.push(`…and ${sorted.length - 12} more.`)
+  return { text: lines.join('\n'), matched: true }
+}
+
+// ---- "do I have anything tomorrow" — agenda lookup, coded, no tokens --------
+// Reads the actual events for the day being asked about and lists them. The LLM
+// only gets the last 7 days as context, so it can't answer about the future —
+// this does, straight from the calendar.
+const AGENDA_Q = [' do i have anything', ' do i have any thing', ' do i have plans', ' do i have events', ' do i have meetings', ' do i have any', ' anything on', ' anything planned', ' anything scheduled', ' anything tomorrow', ' anything today', ' anything going on', ' what do i have', ' what have i got', ' what do i got', ' whats on', ' what is on', ' whats my day', ' whats happening', ' my agenda', ' agenda for', ' my plans', ' any plans', ' any events', ' any meetings', ' what am i doing', ' schedule for', ' on my calendar', ' on my schedule', ' whats my schedule', ' what is my schedule']
+export function isAgendaQuestion(q) {
+  if (!q) return false
+  const s = ' ' + q.toLowerCase().replace(/[^a-z0-9'\s]/g, ' ').replace(/\s+/g, ' ').trim() + ' '
+  return AGENDA_Q.some(p => s.includes(p))
+}
+
+// ---- plain arithmetic — answered instantly and exactly, no model needed ------
+function mathCore(q) {
+  return (q || '').trim()
+    .replace(/^(what('| i)?s|whats|calculate|compute|solve|how much is|equals?|=)\s*/i, '')
+    .replace(/\?+$/, '').trim()
+}
+export function isMathQuestion(q) {
+  const core = mathCore(q)
+  if (!/\d/.test(core)) return false
+  if (!/[+\-*/x×÷%]/.test(core)) return false
+  return /^[-+*/x×÷%().,\d\s]+$/.test(core)
+}
+export function answerMath(q) {
+  let core = mathCore(q).replace(/×/g, '*').replace(/x/gi, '*').replace(/÷/g, '/').replace(/,/g, '')
+  if (!/^[-+*/%().\d\s]+$/.test(core) || !/\d/.test(core)) return null
+  let val
+  try { val = Function('"use strict"; return (' + core + ')')() } catch (e) { return null }
+  if (typeof val !== 'number' || !isFinite(val)) return null
+  const out = Number.isInteger(val) ? val.toLocaleString('en-US') : (Math.round(val * 1e6) / 1e6).toLocaleString('en-US')
+  return { text: out, matched: true }
+}
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+function agendaTarget(question, now) {
+  const s = (question || '').toLowerCase()
+  const d = new Date(now); d.setHours(0, 0, 0, 0)
+  if (/\bweek\b|\bcoming days\b|\bnext few days\b/.test(s)) return { week: true }
+  if (/\btomorrow\b|\btmrw\b|\btmr\b|\btmw\b/.test(s)) { d.setDate(d.getDate() + 1); return { day: d, label: 'tomorrow' } }
+  if (/\bday after tomorrow\b/.test(s)) { d.setDate(d.getDate() + 2); return { day: d, label: 'the day after tomorrow' } }
+  for (let i = 0; i < 7; i++) {
+    if (new RegExp('\\b' + WEEKDAYS[i] + '\\b').test(s)) {
+      const diff = ((i - d.getDay()) + 7) % 7 || 7
+      d.setDate(d.getDate() + diff)
+      return { day: d, label: WEEKDAYS[i].charAt(0).toUpperCase() + WEEKDAYS[i].slice(1) }
+    }
+  }
+  return { day: d, label: (/\btonight\b/.test(s) ? 'tonight' : 'today') }
+}
+function eventsOnDay(events, day) {
+  const key = (dt) => { const x = new Date(dt); return x.getFullYear() + '-' + x.getMonth() + '-' + x.getDate() }
+  const k = key(day)
+  return (events || []).filter(e => key(e.start) === k).sort((a, b) => new Date(a.start) - new Date(b.start))
+}
+export function answerAgenda(events, profile, question, now = new Date()) {
+  const name = profile && profile.name ? profile.name : ''
+  const t = agendaTarget(question, now)
+  if (t.week) {
+    const base = new Date(now); base.setHours(0, 0, 0, 0)
+    const perDay = []
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(base.getTime() + i * 86400000)
+      const evs = eventsOnDay(events, d)
+      const dayName = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString(undefined, { weekday: 'long' })
+      perDay.push({ dayName, titles: evs.map(e => (e.summary || '').trim()).filter(Boolean) })
+    }
+    if (!perDay.some(d => d.titles.length)) return { text: `Nothing on your calendar this week${name ? ', ' + name : ''}. Wide open.`, matched: true }
+    // Collapse anything that repeats on 5+ days into one "every day" line, so a
+    // daily routine is not spelled out seven times.
+    const freq = {}
+    perDay.forEach(d => [...new Set(d.titles)].forEach(x => { freq[x] = (freq[x] || 0) + 1 }))
+    const daily = Object.keys(freq).filter(x => freq[x] >= 5)
+    const lines = []
+    if (daily.length) lines.push(`Every day: ${daily.join(', ')}.`)
+    perDay.forEach(d => { const extra = d.titles.filter(x => !daily.includes(x)); if (extra.length) lines.push(`${d.dayName}: ${extra.join(', ')}`) })
+    return { text: `This week:\n${lines.join('\n')}`, matched: true }
+  }
+  const evs = eventsOnDay(events, t.day)
+  if (!evs.length) return { text: `Nothing on your calendar ${t.label}${name ? ', ' + name : ''}. It's wide open. Want me to plan it?`, matched: true }
+  const timed = evs.filter(e => !e.allDay)
+  const allday = evs.filter(e => e.allDay)
+  const lines = [`${evs.length === 1 ? 'One thing' : evs.length + ' things'} ${t.label}:`]
+  allday.forEach(e => lines.push(`• ${e.summary} (all day)`))
+  timed.forEach(e => lines.push(`• ${e.summary} at ${fmtTime(e.start)}`))
+  return { text: lines.join('\n'), matched: true }
+}
+
 // ---- "do I have time for X" — free gap finder, coded, no tokens -------------
 const TIME_Q = [' do i have time', ' any time for', ' can i fit', ' room for', ' time for', ' am i free', ' free slot', ' free time', ' when am i free', ' where can i fit', ' do i have room', ' any room', ' my schedule', ' analyze my', ' analyse my', ' free today', ' what does my day', ' how does my day look', ' whats open', ' what is open']
 export function isTimeQuestion(q) {
@@ -898,6 +1025,221 @@ export function smartSchedule(events, profile, question, now = new Date()) {
     text: `Done. "${title}" is booked ${when}.\n\n${why}`,
     matched: true
   }
+}
+
+// ============================================================================
+// PLANNER (project 5.3): turn a natural, multi-item request into real calendar
+// blocks KAI can propose, then book on your one tap. Two ways in:
+//   planFromItems  — from AI-extracted items [{task, minutes, when}]
+//   planSchedule   — a pure-regex fallback when the AI is not there
+// Both place blocks in your open time, honour a time-of-day, avoid collisions
+// (including with blocks placed earlier in the same request), and never write
+// anything themselves — they hand back a proposal.
+// ============================================================================
+
+const WORD_NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 }
+const TASK_VERB_RE = /\b(read|study|write|work\s?out|workout|gym|exercise|train|lift|run|jog|walk|meet|meeting|call|sync|standup|email|code|build|design|plan|pray|meditate|eat|lunch|dinner|breakfast|rest|nap|clean|shop|practice|practise|review|learn|watch|record|film|edit|post|draft|research|outreach|prospect|market)\b/i
+const TOD_WINDOWS = {
+  morning: [5 * 60, 12 * 60], forenoon: [9 * 60, 12 * 60], noon: [12 * 60, 14 * 60],
+  afternoon: [12 * 60, 17 * 60], evening: [17 * 60, 21 * 60], tonight: [18 * 60, 23 * 60], night: [20 * 60, 23 * 60]
+}
+
+export function durationMinutes(text) {
+  const s = (text || '').toLowerCase()
+  let m = /(\d+(?:\.\d+)?)\s*(hours?|hrs?|h)\b/.exec(s)
+  if (m) return Math.max(5, Math.round(parseFloat(m[1]) * 60))
+  m = /(\d+)\s*(minutes?|mins?|m)\b/.exec(s)
+  if (m) return Math.max(5, parseInt(m[1], 10))
+  m = /\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(and a half\s+)?(hours?|hrs?)\b/.exec(s)
+  if (m) { let n = WORD_NUM[m[1]] || 1; if (m[2]) n += 0.5; return Math.round(n * 60) }
+  m = /\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|forty five|fifty|sixty|ninety)\s+(minutes?|mins?)\b/.exec(s)
+  if (m) { const w = { fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty five': 45, fifty: 50, sixty: 60, ninety: 90 }; return w[m[1]] || WORD_NUM[m[1]] || 30 }
+  if (/half an hour|half hour/.test(s)) return 30
+  if (/\b(an|one) hour\b/.test(s)) return 60
+  return null
+}
+
+function windowFromWord(word) {
+  if (!word) return null
+  const w = String(word).toLowerCase().trim()
+  return TOD_WINDOWS[w] || null
+}
+function windowInText(text) {
+  const s = (text || '').toLowerCase()
+  for (const k of Object.keys(TOD_WINDOWS)) if (new RegExp('\\b' + k + '\\b').test(s)) return TOD_WINDOWS[k]
+  return null
+}
+
+function defaultDurationFor(title) {
+  const s = (title || '').toLowerCase()
+  if (/meeting|call|standup|sync/.test(s)) return 30
+  if (/lunch|dinner|breakfast|eat|meal/.test(s)) return 45
+  if (/workout|work out|gym|run|lift|exercise|train|jog|walk/.test(s)) return 60
+  return 60
+}
+
+export function cleanBlockTitle(text) {
+  let s = (text || '').toLowerCase()
+  // the order word is not the task: "schedule deep work" is Deep Work
+  s = s.replace(/^\s*(please\s+)?(schedule|add|book|put|block( out)?|plan|set up|fit|slot)\s+(in\s+)?/, '')
+  s = s.replace(/\b(i wanna|i want to|i need to|i'd like to|i would like to|wanna|gonna|i'm going to|im going to|i am going to|lets|let's|please|can you|could you|also|then|and|so|put that|put|that|in the|in|on|for|the|a|an|some|my|me|at|today|tonight|tomorrow|this|yes|yeah|ok|okay|wait|first|next)\b/g, ' ')
+  s = s.replace(/\b(morning|forenoon|afternoon|evening|night|noon|tonight)\b/g, ' ')
+  s = s.replace(/\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(and a half\s+)?(hours?|hrs?|minutes?|mins?)\b/g, ' ')
+  s = s.replace(/\bhalf (an )?hour\b/g, ' ')
+  s = s.replace(/\b\d+(\.\d+)?\s*(hours?|hrs?|h|minutes?|mins?|m)\b/g, ' ')
+  s = s.replace(/\bfrom\b|\bto\b|\buntil\b|\btill\b/g, ' ')
+  s = s.replace(/\b\d{1,2}(:\d{2})?\s*(am|pm)?\b/g, ' ')
+  s = s.replace(/\s+/g, ' ').trim()
+  // keep it tight: at most the first 5 words
+  s = s.split(' ').slice(0, 5).join(' ').trim()
+  return s ? s.replace(/\b\w/g, (c) => c.toUpperCase()) : 'Focus block'
+}
+
+// Place a `dur`-minute block in an open gap today, preferring `windowRange`
+// ([startMin,endMin]); falls back to any open gap if the window is full.
+function placeBlock(events, now, dur, windowRange) {
+  const base = new Date(now); base.setHours(0, 0, 0, 0); const baseMs = base.getTime()
+  const inWindow = (gaps) => {
+    if (!windowRange) return gaps
+    const [ws, we] = windowRange
+    return gaps.map((g) => {
+      const gs = (g.start.getTime() - baseMs) / 60000, ge = (g.end.getTime() - baseMs) / 60000
+      const s = Math.max(gs, ws), e = Math.min(ge, we)
+      return e - s >= dur ? { start: new Date(baseMs + s * 60000), end: new Date(baseMs + e * 60000), minutes: e - s } : null
+    }).filter(Boolean)
+  }
+  let gaps = inWindow(futureGaps(events, now)).filter((g) => g.minutes >= dur).sort((a, b) => a.start - b.start)
+  if (!gaps.length && windowRange) gaps = futureGaps(events, now).filter((g) => g.minutes >= dur).sort((a, b) => a.start - b.start)
+  const fit = gaps[0]
+  if (!fit) return null
+  const startMs = fit.start.getTime()
+  return { start: new Date(startMs), end: new Date(startMs + dur * 60000) }
+}
+
+// A bare hour ("at 6", "7 to 9") has no am/pm. People mean the next one that
+// makes sense today: 1 to 6 is always the afternoon, and 7 to 11 flips to the
+// evening once the morning one has passed. Never book a block in the past.
+function bareToLater(sm, word, now) {
+  if (sm == null || /(am|pm)/i.test(String(word))) return sm
+  const nowMin = now.getHours() * 60 + now.getMinutes()
+  if (sm >= 12 * 60 || sm < 60) return sm
+  if (sm < 7 * 60 || sm < nowMin) return sm + 12 * 60
+  return sm
+}
+
+function clockToMinutes(word) {
+  const mm = /(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/.exec(String(word).toLowerCase())
+  if (!mm) return null
+  let h = parseInt(mm[1], 10); const min = parseInt(mm[2] || '0', 10)
+  if (mm[3] === 'pm' && h < 12) h += 12
+  if (mm[3] === 'am' && h === 12) h = 0
+  return h * 60 + min
+}
+
+// From AI-extracted items -> proposed blocks. items: [{task, minutes, when}].
+// When `when` is an exact clock, KAI obeys it to the minute (no gap-hunting):
+// you gave the time, so it books that time. A word window ("afternoon") or no
+// time gets placed in your open hours.
+export function planFromItems(items, events, now = new Date()) {
+  const working = (events || []).slice()
+  const base = new Date(now); base.setHours(0, 0, 0, 0); const baseMs = base.getTime()
+  const out = []
+  for (const it of (items || [])) {
+    if (!it || !it.task) continue
+    const title = cleanBlockTitle(it.task).replace(/^Focus Block$/, it.task.replace(/\b\w/g, (c) => c.toUpperCase()))
+    const dur = (Number(it.minutes) > 0 ? Math.round(Number(it.minutes)) : null) || defaultDurationFor(it.task)
+    const isClock = it.when && /^\d{1,2}:?\d{0,2}\s*(am|pm)?$/.test(String(it.when).trim())
+    let block = null
+    if (isClock) {
+      // Exact order: book at the given clock for the given length. No questions.
+      const sm = bareToLater(clockToMinutes(it.when), it.when, now)
+      if (sm != null) {
+        const start = new Date(baseMs + sm * 60000)
+        block = { summary: title, start: start.toISOString(), end: new Date(start.getTime() + dur * 60000).toISOString() }
+      }
+    } else {
+      const slot = placeBlock(working, now, dur, windowFromWord(it.when))
+      if (slot) block = { summary: title, start: slot.start.toISOString(), end: slot.end.toISOString() }
+    }
+    if (!block) continue
+    out.push(block)
+    working.push({ summary: block.summary, start: block.start, end: block.end, allDay: false })
+  }
+  return out
+}
+
+// Did the person give an exact clock time (a command, not a vibe)? Then KAI
+// obeys it straight, no confirm step.
+export function hasExplicitTime(text) {
+  const s = (text || '').toLowerCase()
+  return /\b\d{1,2}(:\d{2})?\s*(am|pm)\b/.test(s) || /\b\d{1,2}\s*(to|-|till|until)\s*\d{1,2}\b/.test(s) || /\bat\s+\d{1,2}(:\d{2})?\b/.test(s)
+}
+
+// Every exact time the person named, in order, as concrete start/end today.
+// Deterministic on purpose: when you say "5 PM to 8 PM" it is 5 to 8, never
+// whatever a model guessed. Handles ranges and "at X for Y".
+export function explicitTimes(text, now = new Date()) {
+  const s = (text || '').toLowerCase()
+  const base = new Date(now); base.setHours(0, 0, 0, 0); const baseMs = base.getTime()
+  const out = []
+  const rangeRe = /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:to|-|till|until|through|thru)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/g
+  let m
+  while ((m = rangeRe.exec(s))) {
+    const aMer = m[3], bMer = m[6]
+    const aClk = m[1] + (m[2] ? ':' + m[2] : '') + (aMer || bMer || '')
+    const bClk = m[4] + (m[5] ? ':' + m[5] : '') + (bMer || aMer || '')
+    let sm = bareToLater(clockToMinutes(aClk), aClk, now); let em = bareToLater(clockToMinutes(bClk), bClk, now)
+    if (sm == null || em == null) continue
+    if (em <= sm) em += 12 * 60  // "5 to 8" with no am/pm on a 12h read -> assume same half-day span
+    out.push({ start: new Date(baseMs + sm * 60000).toISOString(), end: new Date(baseMs + Math.min(em, 24 * 60) * 60000).toISOString() })
+  }
+  if (!out.length) {
+    const at = /\bat\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)/.exec(s) || /\b(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b/.exec(s)
+    if (at) { const sm = bareToLater(clockToMinutes(at[1]), at[1], now); if (sm != null) { const dur = durationMinutes(s) || 60; out.push({ start: new Date(baseMs + sm * 60000).toISOString(), end: new Date(baseMs + (sm + dur) * 60000).toISOString() }) } }
+  }
+  return out
+}
+
+// Pure-regex fallback: no AI needed. Splits the sentence and plans each part.
+export function planSchedule(text, events, now = new Date()) {
+  if (!text) return []
+  const clauses = String(text).toLowerCase()
+    .replace(/\bthen\b/g, ' and ')
+    .split(/\s+and\s+|,\s*|;\s*|\balso\b|\bplus\b/)
+    .map((c) => c.trim()).filter(Boolean)
+  const items = []
+  for (const c of clauses) {
+    const hasVerb = TASK_VERB_RE.test(c)
+    let minutes = durationMinutes(c)
+    const win = windowInText(c)
+    const rng = /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:to|-|till|until)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/.exec(c)
+    const at = /\bat\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)/.exec(c) || /\b(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b/.exec(c)
+    if (!(hasVerb || minutes != null || win || rng || at)) continue  // not a task
+    let when = null
+    if (rng) {
+      const aMer = rng[3], bMer = rng[6]
+      const aClk = rng[1] + (rng[2] ? ':' + rng[2] : '') + (aMer || bMer || '')
+      const bClk = rng[4] + (rng[5] ? ':' + rng[5] : '') + (bMer || aMer || '')
+      const sm = clockToMinutes(aClk), em = clockToMinutes(bClk)
+      if (sm != null && em != null && em > sm) { when = aClk; minutes = em - sm }
+    } else if (at) {
+      when = at[1].trim()
+    }
+    if (!when) for (const k of Object.keys(TOD_WINDOWS)) if (new RegExp('\\b' + k + '\\b').test(c)) { when = k; break }
+    items.push({ task: cleanBlockTitle(c), minutes, when })
+  }
+  return planFromItems(items, events, now)
+}
+
+// Does this message look like "put these on my calendar"? Used to route into the
+// planner instead of a chat reply.
+export function looksLikeScheduling(text) {
+  const s = ' ' + (text || '').toLowerCase() + ' '
+  const cue = /\b(put|schedule|book|add|plan|fit|slot|block|set up|fill my (calendar|day)|fix my (calendar|day))\b/.test(s)
+  const timey = windowInText(s) || durationMinutes(s) != null || /\b\d{1,2}(:\d{2})?\s*(am|pm)\b/.test(s) || /\b\d{1,2}\s*(to|-)\s*\d{1,2}\b/.test(s)
+  const verb = TASK_VERB_RE.test(s)
+  // schedule when there's an intent cue with a task, or a task with a real time
+  return (cue && verb) || (verb && timey) || (cue && timey)
 }
 
 // ---- WEEK / MONTH ----

@@ -9,12 +9,8 @@ import Settings from './components/Settings.jsx'
 import Goals from './components/Goals.jsx'
 import { analyzeDay, analyzeRange, lastNDays, currentRun } from './lib/analysis.js'
 import Splash from './components/Splash.jsx'
-import Welcome from './components/Welcome.jsx'
 import CalendarView from './components/CalendarView.jsx'
-import FloatingGAI from './components/FloatingGAI.jsx'
-import Coach from './components/Coach.jsx'
 import Memories from './components/Memories.jsx'
-import ContentView from './components/ContentView.jsx'
 import Onboarding from './components/Onboarding.jsx'
 import PlanningView from './components/PlanningView.jsx'
 import Sidebar from './components/Sidebar.jsx'
@@ -24,7 +20,6 @@ import { dailyGreeting } from './lib/greetings.js'
 import { sleepOpinion } from './lib/kb.js'
 import { buildDayPlan, aiEstimateMinutes } from './lib/planday.js'
 import GrowView from './components/GrowView.jsx'
-import LockInView from './components/LockInView.jsx'
 import Upgrade from './components/Upgrade.jsx'
 import { checkMembership } from './lib/membership.js'
 import { SyncEngine } from './sync.jsx'
@@ -57,20 +52,16 @@ export default function App() {
   const [syncError, setSyncError] = useState(false)
   const [photo, setPhoto] = useState(null)
   const [showSettings, setShowSettings] = useState(false)
-const [showCoach, setShowCoach] = useState(false)         // bottom floating (KAI style)
 const [showCoachPage, setShowCoachPage] = useState(false) // top KAI, its own full page
 const [showMemories, setShowMemories] = useState(false)   // growth journal (profile pic)
 const [idealSleep, setIdealSleep] = useState(() => { try { const v = parseFloat(localStorage.getItem('grow_ideal_sleep')); return isNaN(v) ? null : v } catch { return null } })
 const [showOnboarding, setShowOnboarding] = useState(() => { try { return localStorage.getItem('grow_onboard_done') !== '1' } catch { return true } })
-const [contentNonce, setContentNonce] = useState(0)   // bump remounts Content -> back to Generate
-const [contentMounted, setContentMounted] = useState(false)  // keep Content alive in the background so video keeps playing across tabs
 const [showGoalsEdit, setShowGoalsEdit] = useState(false)
 const [dailyGoals, setDailyGoals] = useState(() => { try { const s=localStorage.getItem('grow_daily_goals'); if(s){const p=JSON.parse(s); if(p.date===new Date().toDateString()) return p.goals;} } catch(e){} return null; })
 const [storedCreds, setStoredCreds] = useState(null)
   const [now, setNow] = useState(new Date())
 const [splash, setSplash] = useState(true)
-/* the first run on this machine: KAI says hello out loud, then walks them in */
-const [welcomed, setWelcomed] = useState(() => { try { return localStorage.getItem('op_welcome_v1') === '1' } catch { return false } })
+const [guest, setGuest] = useState(() => { try { return localStorage.getItem('op_guest') === '1' } catch { return false } })
 const [theme, setTheme] = useState(() => { try { return localStorage.getItem('op5_theme') || 'light' } catch { return 'light' } })
 const [greeting, setGreeting] = useState(null)
 const [sleepData, setSleepData] = useState({ intervals: [], trackingStart: null })
@@ -291,6 +282,14 @@ const markWriteOk = useCallback(() => { try { localStorage.setItem('grow_cal_wri
     setLastSync(cached.lastSync || null)
   }, [])
 
+  // Identity-only "Sign in with Google" from the welcome screen. Signs you in
+  // without touching the calendar. Once signed in, the app opens.
+  const handleSignIn = useCallback(async () => {
+    await window.kd.auth.signIn()
+    const s = await window.kd.auth.status()
+    setStatus(s)
+  }, [])
+
   // Quiet re-pull after a calendar write, to reconcile with Google's truth.
   // Save the current blocks to disk right away, so a restart never loses what you
   // just made — even if Google sync hasn't caught up.
@@ -324,11 +323,16 @@ const markWriteOk = useCallback(() => { try { localStorage.setItem('grow_cal_wri
     silentRefresh()
   }, [silentRefresh, markWriteOk, pushUndo, persistLocal])
 
-  const updateEvent = useCallback(async ({ id, calendarId, summary, start, end, recurrence, description, location }) => {
+  const updateEvent = useCallback(async ({ id, calendarId, newCalendarId, summary, start, end, recurrence, description, location, colorId }) => {
     const prev = eventsRef.current.find(e => e.id === id)
-    if (prev) pushUndo({ type: 'update', id, calendarId: calendarId || prev.calendarId, prev: { summary: prev.summary, start: prev.start, end: prev.end } })
-    setEvents(evs => { const next = evs.map(e => e.id === id ? { ...e, ...(summary != null ? { summary } : {}), ...(description != null ? { description } : {}), ...(location != null ? { location } : {}), ...(start ? { start: new Date(start).toISOString() } : {}), ...(end ? { end: new Date(end).toISOString() } : {}) } : e); persistLocal(next); return next })
-    try { await window.kd.calendar.update({ id, calendarId, summary, start, end, recurrence, description, location }); markWriteOk() } catch (e) { console.error(e) }
+    if (prev) {
+      const undo = { summary: prev.summary, start: prev.start, end: prev.end }
+      if (colorId !== undefined) undo.colorId = prev.colorId ?? null
+      pushUndo({ type: 'update', id, calendarId: calendarId || prev.calendarId, prev: undo })
+    }
+    const movedCal = newCalendarId && newCalendarId !== calendarId ? newCalendarId : null
+    setEvents(evs => { const next = evs.map(e => e.id === id ? { ...e, ...(movedCal ? { calendarId: movedCal } : {}), ...(summary != null ? { summary } : {}), ...(description != null ? { description } : {}), ...(location != null ? { location } : {}), ...(colorId !== undefined ? { colorId } : {}), ...(start ? { start: new Date(start).toISOString() } : {}), ...(end ? { end: new Date(end).toISOString() } : {}) } : e); persistLocal(next); return next })
+    try { await window.kd.calendar.update({ id, calendarId, newCalendarId, summary, start, end, recurrence, description, location, colorId }); markWriteOk() } catch (e) { console.error(e) }
     silentRefresh()
   }, [silentRefresh, markWriteOk, pushUndo, persistLocal])
 
@@ -340,24 +344,6 @@ const markWriteOk = useCallback(() => { try { localStorage.setItem('grow_cal_wri
     silentRefresh()
   }, [silentRefresh, markWriteOk, pushUndo, persistLocal])
 
-  // Content watch -> book it on the calendar, and PUSH every later event down by
-  // the time watched (cascading into the next day if it has to). Automatic.
-  const logWatch = useCallback(async ({ title, start, end }) => {
-    const startMs = new Date(start).getTime(), endMs = new Date(end).getTime()
-    const dur = endMs - startMs
-    if (dur < 60 * 1000) return
-    const shift = (iso) => new Date(new Date(iso).getTime() + dur).toISOString()
-    const affected = events.filter(e => !e.allDay && new Date(e.start).getTime() >= startMs)
-    const temp = { id: 'tmp_' + Date.now(), calendarId: 'primary', calendarName: '', colorId: null, summary: 'Watching ' + title, start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString(), allDay: false }
-    setEvents(evs => [...evs.map(e => affected.includes(e) ? { ...e, start: shift(e.start), end: shift(e.end) } : e), temp])
-    pushUndo({ type: 'logwatch', match: { summary: temp.summary, start: temp.start, end: temp.end }, affected: affected.map(e => ({ id: e.id, calendarId: e.calendarId, start: e.start, end: e.end })) })
-    try {
-      await window.kd.calendar.create({ summary: 'Watching ' + title, start: temp.start, end: temp.end })
-      for (const e of affected) { try { await window.kd.calendar.update({ id: e.id, calendarId: e.calendarId, start: shift(e.start), end: shift(e.end) }) } catch (err) { console.error(err) } }
-      markWriteOk()
-    } catch (e) { console.error(e) }
-    silentRefresh()
-  }, [events, silentRefresh, markWriteOk, pushUndo])
 
   // Undo the last calendar change (Cmd/Ctrl+Z). Reverses moves, resizes,
   // renames, creates, deletes, and the content push-down cascade.
@@ -367,8 +353,9 @@ const markWriteOk = useCallback(() => { try { localStorage.setItem('grow_cal_wri
     if (!entry) { flashUndo('Nothing to undo'); return }
     try {
       if (entry.type === 'update') {
-        setEvents(evs => evs.map(e => e.id === entry.id ? { ...e, summary: entry.prev.summary, start: entry.prev.start, end: entry.prev.end } : e))
-        try { await window.kd.calendar.update({ id: entry.id, calendarId: entry.calendarId, summary: entry.prev.summary, start: entry.prev.start, end: entry.prev.end }) } catch (e) { console.error(e) }
+        const color = Object.hasOwn(entry.prev, 'colorId') ? { colorId: entry.prev.colorId } : {}
+        setEvents(evs => evs.map(e => e.id === entry.id ? { ...e, summary: entry.prev.summary, start: entry.prev.start, end: entry.prev.end, ...color } : e))
+        try { await window.kd.calendar.update({ id: entry.id, calendarId: entry.calendarId, summary: entry.prev.summary, start: entry.prev.start, end: entry.prev.end, ...color }) } catch (e) { console.error(e) }
         flashUndo('Change undone')
       } else if (entry.type === 'delete') {
         const p = entry.prev
@@ -518,14 +505,10 @@ const markWriteOk = useCallback(() => { try { localStorage.setItem('grow_cal_wri
   }, [events, now, sleepForAnalysis])
 
   if (!status) return <div className="center-screen">Loading…</div>
-  /* a new machine is greeted before it is asked anything */
-  if (!welcomed) {
-    return <Welcome status={status} onSaveCreds={handleSaveCreds} onLogin={handleLogin} onDone={() => setWelcomed(true)} />
-  }
-if (splash) return <Splash onDone={() => setSplash(false)} />
+if (splash) return <Splash onDone={() => { setSplash(false); try { const g = JSON.parse(localStorage.getItem('grow_daily_goals')); if (g && g.date === new Date().toDateString()) setDailyGoals(g.goals || null) } catch (e) {} }} name={(status.account && status.account.name) || ''} events={events} onCreateEvent={createEvent} />
 
-  if (!status.connected) {
-    return <Login status={status} onSaveCreds={handleSaveCreds} onLogin={handleLogin} />
+  if (!status.signedIn && !status.connected && !guest) {
+    return <Login onSignIn={handleSignIn} onSkip={() => { try { localStorage.setItem('op_guest', '1') } catch (e) {} setGuest(true) }} />
   }
 
   return (
@@ -535,9 +518,8 @@ if (splash) return <Splash onDone={() => setSplash(false)} />
         settingsOpen={showSettings}
         theme={theme}
         onToggleTheme={() => setTheme(t => t === 'dark' ? 'light' : 'dark')}
-        onTab={(t) => { setTab(t); setShowSettings(false); setShowCoachPage(false); setShowGoalsEdit(false); setShowMemories(false); if (t === 'content') setContentMounted(true); }}
+        onTab={(t) => { setTab(t); setShowSettings(false); setShowCoachPage(false); setShowGoalsEdit(false); setShowMemories(false); }}
         onSettings={() => { setShowSettings(true); setShowCoachPage(false); setShowGoalsEdit(false); setShowMemories(false); }}
-        onCoach={() => { setShowCoachPage(o => !o); setShowSettings(false); setShowGoalsEdit(false); setShowMemories(false); }}
         photo={photo}
         account={status.account}
         onOpenMemories={() => { setShowMemories(true); setShowSettings(false); setShowGoalsEdit(false); setShowCoachPage(false); }}
@@ -551,18 +533,23 @@ if (splash) return <Splash onDone={() => setSplash(false)} />
         onReconnect={handleReconnect}
         lastSync={lastSync}
       />
+      {!status.connected && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, flexWrap: 'wrap', padding: '8px 16px', background: 'var(--panel-2)', borderBottom: '1px solid var(--line)', fontSize: 13 }}>
+          <span className="muted">Calendar not connected. Everything else works. Connect anytime for your schedule.</span>
+          <button onClick={() => { try { localStorage.removeItem('op_guest') } catch (e) {} setGuest(false) }} style={{ background: 'var(--gold)', color: 'var(--on-gold)', border: 'none', borderRadius: 8, padding: '6px 12px', fontWeight: 800, cursor: 'pointer' }}>Connect Google Calendar</button>
+        </div>
+      )}
       <div className={`content${!showSettings && !showGoalsEdit && tab === 'calendar' ? ' content-flush' : ''}`}>
        {showSettings ? (
           <Settings
             status={status}
             lastSync={lastSync}
             onClose={() => setShowSettings(false)}
-            onResetAI={() => { ['grow_coach_profile','grow_chat_history','grow_onboard_done','grow_ideal_sleep','grow_user_age','grow_user_birthday'].forEach(k => localStorage.removeItem(k)); setIdealSleep(null); setShowSettings(false); setShowOnboarding(true); }}
             onLogout={handleLogout}
+            onConnect={handleLogin}
             onEditGoals={() => { setShowSettings(false); setShowGoalsEdit(true); }}
             member={member}
             onUpgrade={() => { setShowSettings(false); setShowUpgrade(true); }}
-            onCreateEvent={createEvent}
             idealSleep={idealSleep}
             onIdealSleep={(v) => { if (v == null) { localStorage.removeItem('grow_ideal_sleep'); setIdealSleep(null) } else { localStorage.setItem('grow_ideal_sleep', String(v)); setIdealSleep(v) } }}
           />
@@ -570,57 +557,29 @@ if (splash) return <Splash onDone={() => setSplash(false)} />
           <Goals onDone={() => { try { const s=localStorage.getItem('grow_daily_goals'); if(s){const p=JSON.parse(s); setDailyGoals(p.goals||null);} } catch(e){} setShowGoalsEdit(false); }} />
         ) : showMemories ? (
           <Memories onSetPhoto={handlePhoto} onExit={() => { setShowMemories(false); setTab('daily') }} />
-        ) : showCoachPage ? (
-          <Coach mode="mentor" onClose={() => setShowCoachPage(false)} events={events} apiKey={storedCreds?.anthropicKey} onStartSleep={startSleep} sleep={sleepData} onCreateEvent={createEvent} photo={photo} account={status.account} member={member} onUpgrade={() => setShowUpgrade(true)} />
         ) : (
           <>
             {tab === 'grow' && <GrowView events={events} now={now} onCreateEvent={createEvent} onUpdateEvent={updateEvent} onDeleteEvent={deleteEvent} onRegisterUndo={(fn) => { growUndoRef.current = fn }} email={status.account && status.account.email} member={member} />}
-            {tab === 'home' && <HomeView now={now} day={today} yesterday={yesterday} week={week} month={month} onGoTab={(t) => setTab(t)} />}
+            {tab === 'home' && <HomeView now={now} day={today} yesterday={yesterday} week={week} month={month} events={events} onGoTab={(t) => setTab(t)} />}
             {tab === 'planning' && <PlanningView events={events} onPlanDay={planMyDay} planning={planning} onGoTab={(t) => setTab(t)} />}
             {tab === 'daily' && <DailyView day={today} run={run} goals={dailyGoals || (() => { try { const s=localStorage.getItem("grow_daily_goals"); if(s){const p=JSON.parse(s); if(p.date===new Date().toDateString()) return p.goals;} } catch(e){} return null; })()} />}
             {tab === 'calendar' && (
               <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
                 {!writeAuthed && (
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', margin: '16px 28px 0', padding: '12px 16px', borderRadius: 12, background: 'rgba(245,208,96,0.10)', border: '1px solid var(--teal-dim)' }}>
-                    <div style={{ fontSize: 13, color: 'var(--text)' }}>To create and move events, Out Past needs one-time permission to edit your Google Calendar.</div>
+                    <div style={{ fontSize: 13, color: 'var(--text)' }}>To create and move events, Out Past Focus needs one-time permission to edit your Google Calendar.</div>
                     <button onClick={authorizeWrite} disabled={refreshing} style={{ background: 'var(--gold)', color: 'var(--on-gold)', border: 'none', borderRadius: 10, padding: '9px 18px', fontWeight: 800, fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap' }}>{refreshing ? 'Connecting…' : 'Enable editing →'}</button>
                   </div>
                 )}
                 <CalendarView events={events} now={now} onCreate={createEvent} onUpdate={updateEvent} onDelete={deleteEvent} onPlanDay={planMyDay} planning={planning} />
               </div>
             )}
-            {/* Content stays MOUNTED once opened, so a playing video keeps going when you
-                switch tabs. When it is not the active tab it is parked off-screen (still
-                rendered, so the webview keeps playing) instead of unmounted. */}
-            {contentMounted && (
-              <div style={tab === 'content'
-                ? undefined
-                : { position: 'fixed', left: '-100000px', top: 0, width: '1200px', height: '800px', overflow: 'hidden', pointerEvents: 'none' }}>
-                <ContentView key={contentNonce} onLogWatch={logWatch} />
-              </div>
-            )}
-            {tab === 'lockin' && <LockInView />}
             {tab === 'weekly' && <WeeklyView range={week} />}
             {tab === 'monthly' && <MonthlyView range={month} />}
           </>
         )}
       </div>
 
-      {status.connected && !showSettings && !showGoalsEdit && !showCoachPage && !showMemories && (
-        <FloatingGAI
-          open={showCoach}
-          onToggle={() => setShowCoach(o => !o)}
-          mode="assistant"
-          events={events}
-          apiKey={storedCreds?.anthropicKey}
-          onStartSleep={startSleep}
-          sleep={sleepData}
-          onCreateEvent={createEvent}
-          account={status.account}
-          member={member}
-          onUpgrade={() => setShowUpgrade(true)}
-        />
-      )}
       {showUpgrade && <Upgrade email={status.account && status.account.email} onClose={() => setShowUpgrade(false)} />}
       <SyncEngine />
       {showOnboarding && (

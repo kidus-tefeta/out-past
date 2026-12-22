@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
-import Goals from './Goals.jsx'
 
 const N = 34 // number of blocks that sweep across the screen
 
-export default function Splash({ onDone }) {
+export default function Splash({ onDone, name, events, onCreateEvent }) {
   const [heights, setHeights] = useState(Array(N).fill(0))
   const [phase, setPhase] = useState('bars') // bars -> welcome -> goals
   const [progress, setProgress] = useState(0)
@@ -23,7 +22,7 @@ export default function Splash({ onDone }) {
     return () => clearTimeout(to)
   }, [])
 
-  // handwrite "Welcome" in cursive, then hold, then go to Goals
+  // handwrite "Welcome" in cursive, hold, then straight into the app
   useEffect(() => {
     if (phase !== 'welcome') return
     const dur = 2400
@@ -39,13 +38,9 @@ export default function Splash({ onDone }) {
     return () => cancelAnimationFrame(raf)
   }, [phase])
 
-  if (phase === 'goals') {
-    try {
-      const s = localStorage.getItem('grow_daily_goals')
-      if (s) { const p = JSON.parse(s); if (p.date === new Date().toDateString()) { onDone(); return null } }
-    } catch (e) {}
-    return <Goals onDone={onDone} />
-  }
+  // Intro ends after the Welcome animation. No spoken KAI good-morning.
+  useEffect(() => { if (phase === 'goals') onDone() }, [phase]) // eslint-disable-line
+  if (phase === 'goals') return null
 
   return (
     <>

@@ -1,4 +1,3 @@
-import { GAI_WORKER_URL } from '../config.js'
 // Content engine. Each topic holds a big roster of well-known people (search
 // seeds). Generate picks a RANDOM person (never the same one twice in a row),
 // searches their videos on that topic, and shows one. So you draw from 100+
@@ -85,17 +84,13 @@ export function thumbFor(id) { return `https://img.youtube.com/vi/${id}/hqdefaul
 // dates) → keyless scrape in the main process (fallback) → nothing. The API key
 // lives only on the Worker; if it's not set yet the Worker returns empty and we
 // fall straight to the scrape, so the app keeps working either way.
-const WORKER_URL = GAI_WORKER_URL
+const WORKER_URL = 'https://grow-gai.kidusdigital.workers.dev'
 export async function searchVideos(query) {
-  // With a worker configured, try the keyed YouTube Data API first. Without one,
-  // skip straight to the keyless in-process scrape, so search still works.
-  if (WORKER_URL) {
-    try {
-      const res = await fetch(WORKER_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'ytsearch', query }) })
-      const data = await res.json()
-      if (data && Array.isArray(data.videos) && data.videos.length) return data.videos
-    } catch (e) {}
-  }
+  try {
+    const res = await fetch(WORKER_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'ytsearch', query }) })
+    const data = await res.json()
+    if (data && Array.isArray(data.videos) && data.videos.length) return data.videos
+  } catch (e) {}
   try { const r = await window.kd.content.search(query); if (r && r.length) return r } catch (e) {}
   return []
 }

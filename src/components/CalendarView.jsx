@@ -24,19 +24,45 @@ const GRID_PX = (SPAN_MIN / 60) * HOUR_PX
 
 // Block colors. Keys are Google Calendar colorIds so the choice syncs + persists.
 const COLOR_MAP = {
-  '10': { bg: 'rgba(74,222,128,0.15)', bd: '#4ade80' },   // green
-  '5': { bg: 'rgba(245,208,96,0.16)', bd: '#d98a68' },    // gold
-  '11': { bg: 'rgba(255,90,90,0.14)', bd: '#ff5a5a' },    // red
-  '7': { bg: 'rgba(91,156,240,0.15)', bd: '#5b9cf0' },    // blue
-  '3': { bg: 'rgba(180,124,240,0.15)', bd: '#b47cf0' },   // purple
-  // Same colorId the auto-detected Sleep blocks use, so a block you color
-  // gray yourself counts as sleep too, not just ones titled "Sleep".
-  '9': { bg: 'rgba(255,255,255,0.06)', bd: '#565e63' }    // gray / sleep
+  '1': { bg: 'rgba(121,134,203,0.15)', bd: '#7986cb' },
+  '2': { bg: 'rgba(51,182,121,0.15)', bd: '#33b679' },
+  '3': { bg: 'rgba(142,36,170,0.15)', bd: '#8e24aa' },
+  '4': { bg: 'rgba(230,124,115,0.15)', bd: '#e67c73' },
+  '5': { bg: 'rgba(246,191,38,0.15)', bd: '#f6bf26' },
+  '6': { bg: 'rgba(244,81,30,0.15)', bd: '#f4511e' },
+  '7': { bg: 'rgba(3,155,229,0.15)', bd: '#039be5' },
+  '8': { bg: 'rgba(97,97,97,0.15)', bd: '#616161' },
+  '9': { bg: 'rgba(63,81,181,0.15)', bd: '#3f51b5' },
+  '10': { bg: 'rgba(11,128,67,0.15)', bd: '#0b8043' },
+  '11': { bg: 'rgba(213,0,0,0.15)', bd: '#d50000' }
 }
 const COLORS = [
-  { id: '10', name: 'Green' }, { id: '5', name: 'Gold' }, { id: '11', name: 'Red' },
-  { id: '7', name: 'Blue' }, { id: '3', name: 'Purple' }, { id: '9', name: 'Gray (sleep)' }
+  { id: '10', name: 'Basil' }, { id: '5', name: 'Banana' }, { id: '11', name: 'Tomato' },
+  { id: '7', name: 'Peacock' }, { id: '3', name: 'Grape' }, { id: '9', name: 'Blueberry (sleep)' }
 ]
+
+function ColorPicker({ color, preview, onChange }) {
+  const swatch = (COLOR_MAP[color] || {}).bd || preview || COLOR_MAP['10'].bd
+  return (
+    <div className="ev-row">
+      <span className="ev-swatch" style={{ background: swatch }} />
+      <div className="ev-colors">
+        {COLORS.map((choice) => (
+          <button
+            key={choice.id}
+            type="button"
+            title={choice.name}
+            aria-label={choice.name}
+            aria-pressed={color === choice.id}
+            className={'ev-color' + (color === choice.id ? ' on' : '')}
+            onClick={() => onChange(choice.id)}
+            style={{ background: COLOR_MAP[choice.id].bd }}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
 
 function midnight(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x }
 function sameDay(a, b) { const x = new Date(a), y = new Date(b); return x.getFullYear() === y.getFullYear() && x.getMonth() === y.getMonth() && x.getDate() === y.getDate() }
@@ -69,14 +95,12 @@ function hexToRgba(hex, a) {
 function colorFor(ev) {
   const cid = ev && ev.colorId
   if (cid && COLOR_MAP[cid]) return COLOR_MAP[cid]
-  const s = ((ev && ev.summary) || '').toLowerCase()
-  if (s.includes('sleep')) return { bg: 'rgba(255,255,255,0.06)', bd: '#565e63' }
-  if (s.includes('plan')) return COLOR_MAP['5']
-  // No explicit block color: fall back to the calendar it lives on (e.g. a
-  // secondary calendar like "Habbits"), so each calendar reads as its own color.
   const cc = ev && ev.calendarColor
   const rgba = cc && hexToRgba(cc, 0.15)
   if (rgba) return { bg: rgba, bd: cc }
+  const s = ((ev && ev.summary) || '').toLowerCase()
+  if (s.includes('sleep')) return COLOR_MAP['9']
+  if (s.includes('plan')) return COLOR_MAP['5']
   return COLOR_MAP['10']
 }
 
@@ -202,7 +226,16 @@ export default function CalendarView({ events, now, onCreate, onUpdate, onDelete
     return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name))
   }, [events])
 
-  const toggleCal = (id) => setHiddenCals((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); saveHiddenCals(n); return n })
+  const [allCals, setAllCals] = useState([])
+  useEffect(() => {
+    let live = true
+    try {
+      window.kd.calendar.list().then((l) => { if (live && Array.isArray(l) && l.length) setAllCals(l) }).catch(() => {})
+    } catch (err) { /* optional */ }
+    return () => { live = false }
+  }, [events]) // eslint-disable-line
+  const sideCals = allCals.length ? allCals : calendarList.map((c) => ({ id: c.id, name: c.name, color: c.color, role: 'owner' }))
+const toggleCal = (id) => setHiddenCals((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); saveHiddenCals(n); return n })
 
   const visibleEvents = useMemo(() => (events || []).filter((e) => !hiddenCals.has(e.calendarId)), [events, hiddenCals])
 
@@ -408,8 +441,8 @@ export default function CalendarView({ events, now, onCreate, onUpdate, onDelete
             <button onClick={() => setShowCals((s) => !s)} title="Show or hide calendars" style={{ background: 'var(--panel)', color: 'var(--gold)', border: '1px solid var(--teal-dim)', borderRadius: 8, padding: '5px 10px', fontSize: 12, fontWeight: 800, cursor: 'pointer' }}>📅 Calendars</button>
             {showCals && (
               <div onMouseLeave={() => setShowCals(false)} style={{ position: 'absolute', top: '110%', right: 0, zIndex: 400, minWidth: 220, background: 'var(--panel)', border: '1px solid var(--teal-dim)', borderRadius: 12, padding: 10, boxShadow: '0 14px 40px -12px rgba(0,0,0,0.7)' }}>
-                {calendarList.length === 0 && <div style={{ color: 'var(--muted)', fontSize: 12, padding: '4px 6px' }}>No calendars synced yet</div>}
-                {calendarList.map((c) => {
+                {sideCals.length === 0 && <div style={{ color: 'var(--muted)', fontSize: 12, padding: '4px 6px' }}>No calendars synced yet</div>}
+                {sideCals.map((c) => {
                   const on = !hiddenCals.has(c.id)
                   const dot = c.color || COLOR_MAP['10'].bd
                   return (
@@ -451,10 +484,10 @@ export default function CalendarView({ events, now, onCreate, onUpdate, onDelete
       )}
       {editing && (
         <EditModal ev={editing}
-          onSave={(title, recurrence, description, location) => {
+          onSave={(title, recurrence, description, location, colorId, start, end, newCalendarId) => {
             // Changing the repeat edits the whole series (its master event).
             const id = (recurrence !== undefined && editing.recurringEventId) ? editing.recurringEventId : editing.id
-            onUpdate({ id, calendarId: editing.calendarId, summary: title, recurrence, description, location })
+            onUpdate({ id, calendarId: editing.calendarId, newCalendarId, summary: title, recurrence, description, location, colorId, start, end })
             setEditing(null)
           }}
           onDelete={() => { onDelete({ id: editing.id, calendarId: editing.calendarId }); setEditing(null) }}
@@ -769,66 +802,99 @@ function minToTime(m) { const t = ((Math.round(m) % DAY_MIN) + DAY_MIN) % DAY_MI
 const WEEKDAY_CODES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA']
 const WEEKDAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
 
-const TYPES = [
-  { id: 'work', label: 'Work', desc: 'An on-time task' },
-  { id: 'habit', label: 'Habit', desc: 'Every single day' },
-  { id: 'custom', label: 'Custom', desc: 'Pick dates / repeat' }
-]
-
-// The block creator. Pick a type: Work (one-time task), Habit (repeats daily),
-// or Custom (choose the date, one-time or repeating on the days you pick).
+// The block creator. Time, repeat, calendar and color, like Google Calendar.
 function timeToMinLocal(t){const [h,m]=String(t||'0:0').split(':').map(Number);return (h||0)*60+(m||0)}
 function CreateModal({ draft, onSave, onCancel }) {
   const d0 = draft.date || new Date()
   const startAt = new Date(midnight(d0).getTime() + draft.sMin * 60000)
+  const dayOffset = draft.endDate ? Math.max(0, Math.round((midnight(draft.endDate).getTime() - midnight(d0).getTime()) / 864e5)) : 0
   const [title, setTitle] = useState('')
-  const [type, setType] = useState('work')
   const [color, setColor] = useState('10')
+  const [colorTouched, setColorTouched] = useState(false)
   const [description, setDescription] = useState('')
   const [location, setLocation] = useState('')
   const [dateStr, setDateStr] = useState(toDateInput(startAt))
   const [startT, setStartT] = useState(minToTime(draft.sMin))
   const [endT, setEndT] = useState(minToTime(draft.eMin))
-  const [repeat, setRepeat] = useState('once')
+  const [repeat, setRepeat] = useState('none')
   const [freq, setFreq] = useState('weekly')
   const [days, setDays] = useState(() => new Set([new Date(d0).getDay()]))
   const [untilStr, setUntilStr] = useState('')
+  const [cals, setCals] = useState([])
+  const [calId, setCalId] = useState('')
+
+  useEffect(() => {
+    let live = true
+    try {
+      window.kd.calendar.get().then((r) => {
+        if (!live || !r) return
+        const seen = new Map()
+        ;(r.events || []).forEach((e) => {
+          if (!e.calendarId || seen.has(e.calendarId)) return
+          if (/#holiday@|#contacts@|#weeknum@/.test(e.calendarId)) return
+          seen.set(e.calendarId, { id: e.calendarId, name: e.calendarName || e.calendarId, color: e.calendarColor || null, main: !/group\.(v\.)?calendar\.google\.com$/.test(e.calendarId) })
+        })
+        const list = [...seen.values()].sort((a, b) => (b.main - a.main) || a.name.localeCompare(b.name))
+        setCals(list)
+        if (list.length) setCalId((cur) => cur || list[0].id)
+      }).catch(() => {})
+    } catch (err) { /* calendar list is optional */ }
+    return () => { live = false }
+  }, [])
+
+  useEffect(() => {
+    let live = true
+    try {
+      window.kd.calendar.list().then((l) => {
+        if (!live || !Array.isArray(l)) return
+        const w = l.filter((c) => c.role === 'owner' || c.role === 'writer')
+        if (!w.length) return
+        const list = w.map((c) => ({ id: c.id, name: c.name, color: c.color, main: !!c.primary })).sort((a, b) => (b.main - a.main) || a.name.localeCompare(b.name))
+        setCals(list)
+        setCalId((cur) => (cur && list.some((x) => x.id === cur)) ? cur : list[0].id)
+      }).catch(() => {})
+    } catch (err) { /* optional */ }
+    return () => { live = false }
+  }, [])
+
+  const primaryId = cals[0] && cals[0].main ? cals[0].id : ''
+  const selCal = cals.find((c) => c.id === calId) || null
+
+  function pickCal(id) {
+    setCalId(id)
+    if (!colorTouched) setColor(id === primaryId ? '10' : '')
+  }
 
   function save() {
-    let start, end, recurrence
-    if (type === 'custom') {
-      start = new Date(`${dateStr}T${startT}:00`)
-      end = new Date(`${dateStr}T${endT}:00`)
-      if (isNaN(start)) return
-      if (isNaN(end)) end = new Date(start.getTime() + 30 * 60000)
-      else if (end < start) end = new Date(end.getTime() + DAY_MIN * 60000)
+    const start = new Date(`${dateStr}T${startT}:00`)
+    if (isNaN(start)) return
+    let end = new Date(`${dateStr}T${endT}:00`)
+    if (isNaN(end)) end = new Date(start.getTime() + 30 * 60000)
+    else {
+      if (dayOffset) end = new Date(end.getTime() + dayOffset * 864e5)
+      if (end < start) end = new Date(end.getTime() + DAY_MIN * 60000)
       else if (end.getTime() === start.getTime()) end = new Date(start.getTime() + 30 * 60000)
-      if (repeat === 'repeat') {
-        const until = untilStr ? `;UNTIL=${untilStr.replace(/-/g, '')}T235959Z` : ''
-        if (freq === 'daily') recurrence = [`RRULE:FREQ=DAILY${until}`]
-        else {
-          const by = [...days].sort((a, b) => a - b).map((i) => WEEKDAY_CODES[i]).join(',') || WEEKDAY_CODES[new Date(dateStr).getDay()]
-          recurrence = [`RRULE:FREQ=WEEKLY;BYDAY=${by}${until}`]
-        }
-      }
-    } else {
-      start = new Date(midnight(d0).getTime() + draft.sMin * 60000)
-      end = new Date(midnight(draft.endDate || d0).getTime() + draft.eMin * 60000)
-      if (end <= start) end = new Date(start.getTime() + 30 * 60000)
-      if (type === 'habit') recurrence = ['RRULE:FREQ=DAILY']
     }
-    onSave({ summary: title || (type === 'habit' ? 'Habit' : 'New block'), start: start.toISOString(), end: end.toISOString(), recurrence, colorId: color, description, location })
+    const until = untilStr ? `;UNTIL=${untilStr.replace(/-/g, '')}T235959Z` : ''
+    let recurrence
+    if (repeat === 'daily') recurrence = ['RRULE:FREQ=DAILY']
+    else if (repeat === 'weekdays') recurrence = ['RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR']
+    else if (repeat === 'weekly') recurrence = ['RRULE:FREQ=WEEKLY']
+    else if (repeat === 'monthly') recurrence = ['RRULE:FREQ=MONTHLY']
+    else if (repeat === 'yearly') recurrence = ['RRULE:FREQ=YEARLY']
+    else if (repeat === 'custom') {
+      if (freq === 'daily') recurrence = [`RRULE:FREQ=DAILY${until}`]
+      else {
+        const by = [...days].sort((a, b) => a - b).map((i) => WEEKDAY_CODES[i]).join(',') || WEEKDAY_CODES[start.getDay()]
+        recurrence = [`RRULE:FREQ=WEEKLY;BYDAY=${by}${until}`]
+      }
+    }
+    onSave({ summary: title || 'New block', start: start.toISOString(), end: end.toISOString(), recurrence, calendarId: calId && calId !== primaryId ? calId : undefined, colorId: color || undefined, description, location })
   }
 
   const toggleDay = (i) => setDays((s) => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); return n })
-  const showRepeatOpts = type === 'custom' && repeat === 'repeat'
-  const durMin = type === 'custom'
-    ? Math.max(0, (timeToMinLocal(endT) - timeToMinLocal(startT) + DAY_MIN) % DAY_MIN || DAY_MIN)
-    : Math.max(0, draft.eMin - draft.sMin)
+  const durMin = Math.max(0, (timeToMinLocal(endT) - timeToMinLocal(startT) + DAY_MIN) % DAY_MIN || DAY_MIN)
   const durTxt = (m) => { const h = Math.floor(m / 60), mm = m % 60; return ((h ? h + 'h' : '') + (mm ? ' ' + mm + 'min' : (h ? '' : '0min'))).trim() }
-  const placedDate = draft.endDate
-    ? `${new Date(d0).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${new Date(draft.endDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
-    : startAt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
 
   return (
     <div className="ev-scrim" onMouseDown={onCancel}>
@@ -844,57 +910,45 @@ function CreateModal({ draft, onSave, onCancel }) {
 
         <input className="ev-title" autoFocus value={title} placeholder="What is it?" onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
 
-        <div className="ev-types">
-          {TYPES.map((t) => (
-            <button key={t.id} className={'ev-type' + (type === t.id ? ' on' : '')} onClick={() => setType(t.id)}>
-              <span className="ev-type-l">{t.label}</span>
-              <span className="ev-type-d">{t.desc}</span>
-            </button>
-          ))}
-        </div>
-
         <div className="ev-rows">
-          {type !== 'custom' ? (
-            <>
-              <div className="ev-row">
-                <EvIcon name="clock" />
-                <span className="ev-time">{type === 'habit' ? fmtMin(draft.sMin) : fmtMin(draft.sMin)}</span>
-                <span className="ev-arrow">→</span>
-                <span className="ev-time">{fmtMin(draft.eMin)}</span>
-                <span className="ev-dur">{durTxt(durMin)}</span>
+          <label className="ev-row"><EvIcon name="clock" /><input className="ev-inline ev-timein" type="time" value={startT} onChange={(e) => setStartT(e.target.value)} /><span className="ev-arrow">→</span><input className="ev-inline ev-timein" type="time" value={endT} onChange={(e) => setEndT(e.target.value)} /><span className="ev-dur">{durTxt(durMin)}</span></label>
+          <label className="ev-row"><span className="ev-ic-sp" /><input className="ev-inline" type="date" value={dateStr} onChange={(e) => setDateStr(e.target.value)} /></label>
+          <label className="ev-row">
+            <EvIcon name="repeat" />
+            <select className="ev-inline" value={repeat} onChange={(e) => setRepeat(e.target.value)}>
+              <option value="none">Does not repeat</option>
+              <option value="daily">Every day</option>
+              <option value="weekdays">Every weekday (Mon to Fri)</option>
+              <option value="weekly">Every week</option>
+              <option value="monthly">Every month</option>
+              <option value="yearly">Every year</option>
+              <option value="custom">Custom...</option>
+            </select>
+          </label>
+          {repeat === 'custom' && (
+            <div className="ev-repeat">
+              <div className="ev-seg">
+                {[['daily', 'Daily'], ['weekly', 'Weekly']].map(([v, l]) => (
+                  <button key={v} className={freq === v ? 'on' : ''} onClick={() => setFreq(v)}>{l}</button>
+                ))}
               </div>
-              <div className="ev-row"><span className="ev-ic-sp" /><span className="ev-date">{type === 'habit' ? 'Every day' : placedDate}</span></div>
-            </>
-          ) : (
-            <>
-              <label className="ev-row"><EvIcon name="clock" /><input className="ev-inline ev-timein" type="time" value={startT} onChange={(e) => setStartT(e.target.value)} /><span className="ev-arrow">→</span><input className="ev-inline ev-timein" type="time" value={endT} onChange={(e) => setEndT(e.target.value)} /><span className="ev-dur">{durTxt(durMin)}</span></label>
-              <label className="ev-row"><span className="ev-ic-sp" /><input className="ev-inline" type="date" value={dateStr} onChange={(e) => setDateStr(e.target.value)} /></label>
-              <div className="ev-row">
-                <EvIcon name="repeat" />
-                <div className="ev-seg">
-                  {[['once', 'Does not repeat'], ['repeat', 'Repeats']].map(([v, l]) => (
-                    <button key={v} className={repeat === v ? 'on' : ''} onClick={() => setRepeat(v)}>{l}</button>
+              {freq === 'weekly' && (
+                <div className="ev-days">
+                  {WEEKDAY_LABELS.map((l, i) => (
+                    <button key={i} className={days.has(i) ? 'on' : ''} onClick={() => toggleDay(i)}>{l}</button>
                   ))}
                 </div>
-              </div>
-              {showRepeatOpts && (
-                <div className="ev-repeat">
-                  <div className="ev-seg">
-                    {[['daily', 'Daily'], ['weekly', 'Weekly']].map(([v, l]) => (
-                      <button key={v} className={freq === v ? 'on' : ''} onClick={() => setFreq(v)}>{l}</button>
-                    ))}
-                  </div>
-                  {freq === 'weekly' && (
-                    <div className="ev-days">
-                      {WEEKDAY_LABELS.map((l, i) => (
-                        <button key={i} className={days.has(i) ? 'on' : ''} onClick={() => toggleDay(i)}>{l}</button>
-                      ))}
-                    </div>
-                  )}
-                  <label className="ev-until">Ends<input type="date" value={untilStr} onChange={(e) => setUntilStr(e.target.value)} /></label>
-                </div>
               )}
-            </>
+              <label className="ev-until">Ends<input type="date" value={untilStr} onChange={(e) => setUntilStr(e.target.value)} /></label>
+            </div>
+          )}
+          {cals.length > 1 && (
+            <label className="ev-row">
+              <span className="ev-ic-sp" />
+              <select className="ev-inline" value={calId} onChange={(e) => pickCal(e.target.value)}>
+                {cals.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
           )}
         </div>
 
@@ -903,11 +957,7 @@ function CreateModal({ draft, onSave, onCancel }) {
         <div className="ev-rows">
           <label className="ev-row soft"><EvIcon name="pin" /><input className="ev-inline" value={location} placeholder="Location" onChange={(e) => setLocation(e.target.value)} /></label>
           <label className="ev-row soft top"><EvIcon name="doc" /><textarea className="ev-inline ev-area" value={description} placeholder="Description" rows={2} onChange={(e) => setDescription(e.target.value)} /></label>
-          <div className="ev-row"><span className="ev-swatch" style={{ background: COLOR_MAP[color].bd }} /><div className="ev-colors">
-            {COLORS.map((c) => (
-              <button key={c.id} title={c.name} className={'ev-color' + (color === c.id ? ' on' : '')} onClick={() => setColor(c.id)} style={{ background: COLOR_MAP[c.id].bd }} />
-            ))}
-          </div></div>
+          <ColorPicker color={color} preview={selCal && selCal.color} onChange={(c) => { setColorTouched(true); setColor(c) }} />
         </div>
 
         <div className="ev-foot">
@@ -935,6 +985,7 @@ function EditModal({ ev, onSave, onDelete, onCancel }) {
   const [title, setTitle] = useState(ev.summary || '')
   const [description, setDescription] = useState(ev.description || '')
   const [location, setLocation] = useState(ev.location || '')
+  const [color, setColor] = useState('')
   const isRecurring = !!ev.recurringEventId
   const [repeat, setRepeat] = useState(isRecurring ? 'keep' : 'none')
   const [menuOpen, setMenuOpen] = useState(false)
@@ -942,9 +993,31 @@ function EditModal({ ev, onSave, onDelete, onCancel }) {
   const [unit, setUnit] = useState('week') // day | week | month
   const [days, setDays] = useState([])     // 0..6 = Sun..Sat, for weekly
   const [until, setUntil] = useState('')   // 'YYYY-MM-DD', blank = forever
-  const dur = Math.max(0, (ev.eMin || 0) - (ev.sMin || 0))
+  // Which calendar the event lives on — editable, same as creating a block, so
+  // an event can be switched to another calendar after it is added.
+  const [cals, setCals] = useState([])
+  const [calId, setCalId] = useState(ev.calendarId || '')
+  useEffect(() => {
+    let live = true
+    try {
+      window.kd.calendar.list().then((l) => {
+        if (!live || !Array.isArray(l)) return
+        const w = l.filter((c) => c.role === 'owner' || c.role === 'writer')
+        if (!w.length) return
+        const list = w.map((c) => ({ id: c.id, name: c.name, color: c.color, main: !!c.primary })).sort((a, b) => (b.main - a.main) || a.name.localeCompare(b.name))
+        setCals(list)
+        setCalId((cur) => (cur && list.some((x) => x.id === cur)) ? cur : (ev.calendarId || list[0].id))
+      }).catch(() => {})
+    } catch (err) { /* calendar list is optional */ }
+    return () => { live = false }
+  }, [])
+  // Editable start, finish and date — same as creating a block. Seeded from the
+  // event so opening it changes nothing until you move something.
+  const [dateStr, setDateStr] = useState(() => ev.start ? toDateInput(new Date(ev.start)) : toDateInput(new Date()))
+  const [startT, setStartT] = useState(minToTime(ev.sMin || 0))
+  const [endT, setEndT] = useState(minToTime(ev.eMin || 0))
+  const dur = Math.max(0, (timeToMinLocal(endT) - timeToMinLocal(startT) + DAY_MIN) % DAY_MIN || DAY_MIN)
   const durTxt = (m) => { const h = Math.floor(m / 60), mm = m % 60; return ((h ? h + 'h' : '') + (mm ? ' ' + mm + 'min' : (h ? '' : '0min'))).trim() }
-  const dateTxt = ev.start ? new Date(ev.start).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : ''
 
   // The repeat choices. "Keep current repeat" only shows for an event that
   // already recurs, so a one-off never lists "Does not repeat" twice.
@@ -977,7 +1050,15 @@ function EditModal({ ev, onSave, onDelete, onCancel }) {
     if (until) { const [y, m, d] = until.split('-'); parts += ';UNTIL=' + y + m + d + 'T235959Z' }
     return ['RRULE:' + parts]
   }
-  const save = () => onSave(title, buildRule(), description, location)
+  const save = () => {
+    const start = new Date(`${dateStr}T${startT}:00`)
+    if (isNaN(start)) return
+    let end = new Date(`${dateStr}T${endT}:00`)
+    if (isNaN(end)) end = new Date(start.getTime() + 30 * 60000)
+    else if (end <= start) end = new Date(end.getTime() + DAY_MIN * 60000)   // finish rolls past midnight
+    const newCal = (calId && calId !== ev.calendarId) ? calId : undefined
+    onSave(title, buildRule(), description, location, color || undefined, start.toISOString(), end.toISOString(), newCal)
+  }
   return (
     <div className="ev-scrim" onMouseDown={onCancel}>
       <aside className="ev-panel" onMouseDown={(e) => e.stopPropagation()}>
@@ -996,14 +1077,8 @@ function EditModal({ ev, onSave, onDelete, onCancel }) {
         <input className="ev-title" autoFocus value={title} placeholder="Title" onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
 
         <div className="ev-rows">
-          <div className="ev-row">
-            <EvIcon name="clock" />
-            <span className="ev-time">{fmtMin(ev.sMin)}</span>
-            <span className="ev-arrow">→</span>
-            <span className="ev-time">{fmtMin(ev.eMin)}</span>
-            <span className="ev-dur">{durTxt(dur)}</span>
-          </div>
-          {dateTxt && <div className="ev-row"><span className="ev-ic-sp" /><span className="ev-date">{dateTxt}</span></div>}
+          <label className="ev-row"><EvIcon name="clock" /><input className="ev-inline ev-timein" type="time" value={startT} onChange={(e) => setStartT(e.target.value)} /><span className="ev-arrow">→</span><input className="ev-inline ev-timein" type="time" value={endT} onChange={(e) => setEndT(e.target.value)} /><span className="ev-dur">{durTxt(dur)}</span></label>
+          <label className="ev-row"><span className="ev-ic-sp" /><input className="ev-inline" type="date" value={dateStr} onChange={(e) => setDateStr(e.target.value)} /></label>
           <div className="ev-row ev-row-dd">
             <EvIcon name="repeat" />
             <div className="ev-dd-wrap">
@@ -1053,6 +1128,14 @@ function EditModal({ ev, onSave, onDelete, onCancel }) {
               </div>
             </div>
           )}
+          {cals.length > 1 && (
+            <label className="ev-row">
+              <span className="ev-ic-sp" />
+              <select className="ev-inline" value={calId} onChange={(e) => setCalId(e.target.value)}>
+                {cals.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+          )}
         </div>
 
         <div className="ev-div" />
@@ -1066,6 +1149,7 @@ function EditModal({ ev, onSave, onDelete, onCancel }) {
             <EvIcon name="doc" />
             <textarea className="ev-inline ev-area" value={description} placeholder="Description" rows={2} onChange={(e) => setDescription(e.target.value)} />
           </label>
+          <ColorPicker color={color || ev.colorId || ''} preview={colorFor(ev).bd} onChange={setColor} />
         </div>
 
         <div className="ev-foot">

@@ -258,7 +258,7 @@ export default function PanChart({ type, points, nowIndex, defaultView, rangeKey
         {hp && showCross && (
           <div style={{ position: 'absolute', left: Math.min(Math.max(8, hover.mx + 14), (wrapRef.current ? wrapRef.current.clientWidth : 600) - 268), top: Math.max(6, hover.my - 10), width: 254, background: 'var(--panel)', border: '1px solid var(--gold)', borderRadius: 12, padding: '10px 12px', pointerEvents: 'none', boxShadow: '0 8px 24px rgba(0,0,0,0.5)', zIndex: 5 }}>
             <div style={{ fontWeight: 900, fontSize: 13.5, marginBottom: 2 }}>{hp.header || hp.label}</div>
-            <div className="muted" style={{ fontSize: 12, marginBottom: tipItems.length ? 8 : 0 }}>{hp.goal ? `${hp.done || 0} of ${hp.goal} done · ${(hp.delta != null ? hp.delta : hp.value) > 0 ? '+' : ''}${hp.delta != null ? hp.delta : hp.value} here · running ${hp.value}` : 'nothing planned'}</div>
+            <div className="muted" style={{ fontSize: 12, marginBottom: tipItems.length ? 8 : 0 }}>{hp.note ? hp.note : (hp.goal ? `${hp.done || 0} of ${hp.goal} done · ${(hp.delta != null ? hp.delta : hp.value) > 0 ? '+' : ''}${hp.delta != null ? hp.delta : hp.value} here · running ${hp.value}` : 'nothing planned')}</div>
             {tipItems.slice(0, 8).map((it, k) => (
               <div key={k} style={{ display: 'flex', gap: 7, alignItems: 'baseline', marginTop: 5 }}>
                 <span style={{ color: it.done ? 'var(--done)' : 'var(--muted)', fontSize: 12, flexShrink: 0 }}>{it.done ? '✓' : '○'}</span>

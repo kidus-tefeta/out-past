@@ -14,16 +14,25 @@ const SCOPES = [
   'https://www.googleapis.com/auth/userinfo.profile'
 ]
 
+// Identity-only sign-in: just who you are, no calendar. This is what the clean
+// "Sign in with Google" button uses so a fresh download never sees a scary
+// calendar/permission wall — connecting the calendar is a separate opt-in.
+const IDENTITY_SCOPES = [
+  'openid',
+  'https://www.googleapis.com/auth/userinfo.email',
+  'https://www.googleapis.com/auth/userinfo.profile'
+]
+
 // ---- credentials -----------------------------------------------------------
 // Out Past carries its own Google client, written into electron/google-client.json
 // by scripts/bake-google.cjs when the app is built. Google treats a Desktop app's
 // client as public (it ships inside every copy), so nobody who downloads Out Past
 // has to make a key of their own. A key somebody entered by hand still wins, so
-// anyone already signed in with their own stays signed in.
+// anyone already signed in with their own stays signed in. The client is kept out
+// of the public source on purpose — it is baked in at build time, never committed.
 function builtIn() {
   try { return require('./google-client.json') } catch { return null }
 }
-/* only a key somebody typed in: Settings shows this, never the built in one */
 function ownCredentials() {
   return store.get('credentials', { clientId: '', clientSecret: '' })
 }
@@ -39,6 +48,7 @@ function setCredentials(creds) {
     clientSecret: (creds.clientSecret || '').trim()
   })
 }
+// Always true now: the client is baked in, so sign-in always works.
 function hasCredentials() {
   const c = getCredentials()
   return Boolean(c.clientId && c.clientSecret)
@@ -114,7 +124,7 @@ function login() {
           const { tokens } = await client.getToken(code)
           client.setCredentials(tokens)
           store.set('tokens', tokens)
-          close('Connected! You can close this window and return to Out Past.')
+          close('Connected! You can close this window and return to Kidus Billionaire.')
 
           const profile = await fetchProfile(client)
           store.set('account', profile)
@@ -130,10 +140,67 @@ function login() {
   })
 }
 
+// Identity-only "Sign in with Google": no calendar scope, no offline refresh
+// token. Just proves who you are and stores name/email/picture. Clean consent.
+function signInIdentity() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer()
+    server.on('error', reject)
+
+    server.listen(0, '127.0.0.1', async () => {
+      const port = server.address().port
+      const redirectUri = `http://127.0.0.1:${port}`
+      const client = makeClient(redirectUri)
+
+      const authUrl = client.generateAuthUrl({
+        prompt: 'select_account',
+        scope: IDENTITY_SCOPES
+      })
+
+      server.on('request', async (req, res) => {
+        try {
+          const params = new URL(req.url, redirectUri).searchParams
+          const error = params.get('error')
+          const code = params.get('code')
+
+          const close = (msg) => {
+            res.writeHead(200, { 'Content-Type': 'text/html' })
+            res.end(
+              `<html><body style="background:#0b0f10;color:#00ffcc;font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;font-size:20px;">${msg}</body></html>`
+            )
+            server.close()
+          }
+
+          if (error) {
+            close('Sign-in cancelled. You can close this window.')
+            reject(new Error(error))
+            return
+          }
+          if (!code) return
+
+          const { tokens } = await client.getToken(code)
+          client.setCredentials(tokens)
+          const profile = await fetchProfile(client)
+          store.set('identity', profile)
+          store.set('account', profile)
+          close('Signed in! You can close this window and return to Out Past Focus.')
+          resolve({ signedIn: true, account: profile })
+        } catch (err) {
+          server.close()
+          reject(err)
+        }
+      })
+
+      await shell.openExternal(authUrl)
+    })
+  })
+}
+
 function logout() {
   store.delete('tokens')
   store.delete('account')
-  return { connected: false }
+  store.delete('identity')
+  return { connected: false, signedIn: false }
 }
 
 async function fetchProfile(client) {
@@ -147,9 +214,12 @@ async function fetchProfile(client) {
 }
 
 function status() {
+  const identity = store.get('identity', null)
+  const tokens = store.get('tokens', null)
   return {
-    connected: Boolean(store.get('tokens', null)),
-    account: store.get('account', null),
+    connected: Boolean(tokens),               // Google Calendar connected
+    signedIn: Boolean(identity || tokens),    // signed in (identity or calendar)
+    account: identity || store.get('account', null),
     hasCredentials: hasCredentials()
   }
 }
@@ -291,8 +361,16 @@ async function createEvent({ calendarId, summary, start, end, recurrence, colorI
   return resp.data
 }
 
-async function updateEvent({ calendarId, id, summary, start, end, recurrence, description, location }) {
+async function updateEvent({ calendarId, id, newCalendarId, summary, start, end, recurrence, description, location, colorId }) {
   const calendar = calClient()
+  let targetCal = calendarId || 'primary'
+  // Move to another calendar first when asked. The event keeps its id; a move
+  // of a recurring instance is refused by Google, so a failure is non-fatal and
+  // we just patch the event where it already lives.
+  if (newCalendarId && newCalendarId !== targetCal) {
+    try { await calendar.events.move({ calendarId: targetCal, eventId: id, destination: newCalendarId }); targetCal = newCalendarId }
+    catch (e) { console.error('calendar move failed', e && e.message) }
+  }
   const body = {}
   if (summary != null) body.summary = summary
   if (start) body.start = { dateTime: new Date(start).toISOString() }
@@ -300,8 +378,9 @@ async function updateEvent({ calendarId, id, summary, start, end, recurrence, de
   if (recurrence !== undefined) body.recurrence = recurrence   // array of RRULE, or null to stop repeating
   if (description != null) body.description = description
   if (location != null) body.location = location
+  if (colorId !== undefined) body.colorId = colorId == null ? null : String(colorId)
   const resp = await calendar.events.patch({
-    calendarId: calendarId || 'primary',
+    calendarId: targetCal,
     eventId: id,
     requestBody: body
   })
@@ -314,16 +393,32 @@ async function deleteEvent({ calendarId, id }) {
   return { ok: true }
 }
 
+async function listCalendars() {
+  const calendar = calClient()
+  const resp = await calendar.calendarList.list({ maxResults: 250 })
+  return (resp.data.items || []).map((c) => ({
+    id: c.id,
+    name: c.summaryOverride || c.summary || c.id,
+    color: c.backgroundColor || null,
+    role: c.accessRole || '',
+    primary: Boolean(c.primary),
+    selected: c.selected !== false
+  }))
+}
+
 module.exports = {
   getCredentials,
   ownCredentials,
   setCredentials,
+  saveCredentials: setCredentials,
   hasCredentials,
   login,
+  signInIdentity,
   logout,
   status,
   fetchEvents,
   cachedEvents,
+  listCalendars,
   createEvent,
   updateEvent,
   deleteEvent

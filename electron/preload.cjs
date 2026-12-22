@@ -18,12 +18,14 @@ contextBridge.exposeInMainWorld('kd', {
   auth: {
     status: () => ipcRenderer.invoke('auth:status'),
     login: () => ipcRenderer.invoke('auth:login'),
+    signIn: () => ipcRenderer.invoke('auth:signin'),
     logout: () => ipcRenderer.invoke('auth:logout')
   },
   calendar: {
     get: () => ipcRenderer.invoke('calendar:get'),
     refresh: () => ipcRenderer.invoke('calendar:refresh'),
     autopull: () => ipcRenderer.invoke('calendar:autopull'),
+    list: () => ipcRenderer.invoke('calendar:list'),
     create: (payload) => ipcRenderer.invoke('calendar:create', payload),
     update: (payload) => ipcRenderer.invoke('calendar:update', payload),
     remove: (payload) => ipcRenderer.invoke('calendar:delete', payload),

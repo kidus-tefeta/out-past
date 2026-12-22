@@ -4,16 +4,14 @@ import Avatar from './Avatar.jsx'
 import GAILogo from './GAILogo.jsx'
 import { fmtRelative } from '../lib/format.js'
 
-// Out Past 5.0 menu. One quiet row: the mark opens the Missionary page, the
+// Out Past Focus 5.0 menu. One quiet row: the mark opens the Missionary page, the
 // five pages sit in the middle, and the day-to-day controls sit on the right.
 // Home carries the time. Planning carries the plan. Nothing shouts.
 
 const PAGES = [
   { id: 'home', label: 'Home' },
   { id: 'planning', label: 'Planning' },
-  { id: 'calendar', label: 'Calendar' },
-  { id: 'content', label: 'Content' },
-  { id: 'lockin', label: 'Lock In' }
+  { id: 'calendar', label: 'Calendar' }
 ]
 
 function Mark() {
@@ -37,11 +35,11 @@ export default function TopBar({ tab, streak = 0, theme = 'light', onToggleTheme
       <button
         className="brand no-drag"
         onClick={() => onTab('grow')}
-        title="Out Past — the Missionary page"
+        title="Out Past Focus — the Missionary page"
         aria-current={onMission ? 'page' : undefined}
       >
         <Mark />
-        <span className="wordmark">Out Past</span>
+        <span className="wordmark">Out Past Focus</span>
       </button>
 
       <nav className="nav no-drag">
@@ -73,7 +71,6 @@ export default function TopBar({ tab, streak = 0, theme = 'light', onToggleTheme
         <button className="icon-btn" onClick={onSettings} title="Settings">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
         </button>
-        <button onClick={onCoach} title="KAI" className="gai-btn"><GAILogo size={38} /></button>
         <Avatar photo={photo} account={account} onOpen={onOpenMemories} />
       </div>
     </div>
