@@ -5,10 +5,10 @@ name: Build
 # uploaded as a build artifact, and put on the release when a tag was pushed or
 # a release tag was given, so people can download it with one press.
 #
-# The Mac build is done locally, not here: the Apple Intelligence engine (afm)
-# must be compiled on macOS 26+ with the FoundationModels SDK, which the hosted
-# macOS runners do not yet have. On Windows KAI runs on the Ollama fallback plus
-# the local knowledge base, so no native helper is needed.
+# The Mac build is done locally (signed with the Developer ID cert); this runner
+# only builds Windows. Out Past is a time management app: it pulls your Google
+# Calendar together and plans your day. No model is bundled, so the installer is
+# small and the build is quick.
 
 on:
   workflow_dispatch:
@@ -37,22 +37,6 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-
-      - name: KAI's engine and model
-        run: node scripts/fetch-kai.mjs win32 x64
-
-      - name: Check Windows can speak
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Speech
-          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-          $s.SetOutputToWaveFile("$PWD\\voice.wav")
-          $s.Speak("Welcome sir. Ready to outperform, outsmart, and out past.")
-          $s.Dispose()
-          $len = (Get-Item "$PWD\\voice.wav").Length
-          Write-Host "voice.wav $len bytes"
-          if ($len -lt 20000) { throw "the Windows voice produced nothing" }
-
       - name: Build Windows installer
         run: npm run build:win
         env:
@@ -77,8 +61,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release != '' && inputs.release || github.ref_name }}
-        # a 1.2 GB upload sometimes answers 404 after it has actually landed,
-        # so the check is whether the file is on the release, not the exit code
+        # confirm by whether the file is on the release, not just the exit code
         run: |
           gh release upload "$TAG" release/OutPast-Setup.exe --clobber || echo "upload reported an error, checking the release"
           gh release view "$TAG" --json assets -q '.assets[].name' | grep -qx OutPast-Setup.exe
